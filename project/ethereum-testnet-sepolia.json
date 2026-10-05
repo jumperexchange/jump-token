@@ -1,0 +1,13 @@
+{
+  "addresses": {
+    "active": {
+      "token": "0xeD8e22639708266d4c956ed24CC28f48b5e8abb7"
+    },
+    "deployments": {
+      "JUMP_Token": "0xeD8e22639708266d4c956ed24CC28f48b5e8abb7"
+    }
+  },
+  "lanes": {},
+  "roles": {},
+  "schema": 3
+}
