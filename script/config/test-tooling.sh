@@ -2901,18 +2901,19 @@ fi
 
 # ---------------------------------------------------------------- committed-tree gates (offline)
 #
-# The project store and the deploy ledger hold local, throwaway, sometimes secret-bearing state, so only
-# ONE curated example may ever be committed. These gates PROVE that from the actual git state (never by
-# reading .gitignore), and lint any committed project file for secret-shaped values.
+# FORK DIVERGENCE (jump-token): this fork tracks its real project files as the reviewed record of its
+# deployments (the fork policy in docs/deployed-addresses.md#tracking-rule-template-vs-fork). Scratch,
+# local and test-fixture project files and the whole history/ ledger stay untracked and ignored. These
+# gates PROVE that from the actual git state (never by reading .gitignore), and lint any committed
+# project file for secret-shaped values.
 
 if offline_enabled; then
-    # `git ls-files project/ history/` lists NO tracked file other than the committed example. Proved
-    # from git itself: any scratch/local/real project file or any history file showing up here is a
-    # hygiene breach. (Empty is fine — the example may be unstaged in a working tree.)
-    stray_tracked="$(git ls-files project/ history/ | grep -v '^project/ethereum-testnet-sepolia\.example\.json$' || true)"
+    # `git ls-files project/ history/` lists NO history file and NO scratch, local or test-fixture
+    # project file. Proved from git itself: any such file showing up here is a hygiene breach.
+    stray_tracked="$(git ls-files project/ history/ | grep -E '^history/|^project/(.*/)?(zz-scratch-|zz-tt-|local-|tooling-tmp)' || true)"
     if [ -z "$stray_tracked" ]; then
         pass=$((pass + 1))
-        echo "[PASS] git ls-files project/ history/ tracks nothing but the committed example"
+        echo "[PASS] git ls-files project/ history/ tracks no history, scratch, local or test-fixture file"
     else
         fail=$((fail + 1))
         failures+=("committed-tree: stray tracked project/history file")
@@ -2920,15 +2921,13 @@ if offline_enabled; then
         echo "$stray_tracked" | sed 's/^/       | /'
     fi
 
-    # The ignore contract via `git check-ignore` (executes git's own ignore logic): scratch, local,
-    # and real per-chain project files + the whole history/ ledger are ignored; ONLY the example is
-    # trackable. `check-ignore -q` exits 0 when the path IS ignored.
+    # The ignore contract via `git check-ignore` (executes git's own ignore logic): scratch and local
+    # project files and the whole history/ ledger are ignored; real per-chain project files and the
+    # example are trackable. `check-ignore -q` exits 0 when the path IS ignored.
     ci_ok=1
     for p in \
         project/local-31337.json \
         project/zz-scratch-tooling.json \
-        project/ethereum-testnet-sepolia.json \
-        "$PROJECT_FILE" \
         history/tokens/ethereum-testnet-sepolia/1-BnM-T-Token.json \
         config/chains/zz-scratch-tooling.json; do
         git check-ignore -q "$p" || {
@@ -2936,10 +2935,14 @@ if offline_enabled; then
             echo "       | NOT ignored but should be: $p"
         }
     done
-    if git check-ignore -q project/ethereum-testnet-sepolia.example.json; then
-        ci_ok=0
-        echo "       | the committed example must NOT be ignored (it is the one trackable project file)"
-    fi
+    for p in \
+        project/ethereum-testnet-sepolia.example.json \
+        project/ethereum-testnet-sepolia.json; do
+        if git check-ignore -q "$p"; then
+            ci_ok=0
+            echo "       | ignored but must be trackable in this fork: $p"
+        fi
+    done
     # A SYMLINK of these names must be ignored too - see the .gitignore preamble for why those rules
     # carry no trailing slash. Real symlinks, not bare paths: check-ignore can only tell a directory
     # from a symlink when the entry exists on disk.
@@ -2948,7 +2951,7 @@ if offline_enabled; then
     # to be absent. Only unanchored rules can be checked this way - `docs/src`/`docs/book` carry a slash
     # and so match at the root only, which is why they are not in the list.
     mkdir -p "$SL_PROBE/target"
-    for name in node_modules cache out lib history broadcast; do
+    for name in node_modules cache out lib history; do
         ln -sfn target "$SL_PROBE/$name"
         git check-ignore -q "$SL_PROBE/$name" || {
             ci_ok=0
@@ -2958,7 +2961,7 @@ if offline_enabled; then
     rm -rf "$SL_PROBE"
     if [ $ci_ok -eq 1 ]; then
         pass=$((pass + 1))
-        echo "[PASS] gitignore contract: scratch/local/real project + history ignored, example trackable"
+        echo "[PASS] gitignore contract: scratch/local project + history ignored, real project trackable"
     else
         fail=$((fail + 1))
         failures+=("committed-tree: gitignore contract")

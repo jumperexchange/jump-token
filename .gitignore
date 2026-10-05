@@ -12,7 +12,8 @@ pnpm-lock.yaml
 # Foundry
 cache
 out
-broadcast
+broadcast/**/dry-run
+broadcast/**/run-latest.json
 lib
 
 # Docs: all authored documentation under docs/ is tracked. Ignore only `forge doc` generated output.
@@ -40,16 +41,9 @@ history
 # interrupted run would show up as untracked - in the very gate that asserts nothing strays.
 /zz-scratch-*
 
-# Project state store (lanes + roles + deployed addresses). In THIS template repo it holds OUR
-# throwaway test-deployment addresses, so it is gitignored and only the example ships. A downstream
-# FORK should UN-gitignore project/ so its lanes/roles/addresses become one reviewed, git-versioned,
-# team-shared source of truth (see docs/deployed-addresses.md).
-project/*.json
-!project/ethereum-testnet-sepolia.example.json
+# Project state store: tracked in this fork (see docs/deployed-addresses.md); only scratch/local ignored.
 project/zz-scratch-*.json
 project/local-*.json
-# Token-group subdirectories (project/<group>/<selectorName>.json) - same policy as the flat files
-project/*/*.json
 
 # Scratch files written (and removed) by tests - never commit a leak
 config/chains/zz-scratch-*.json
