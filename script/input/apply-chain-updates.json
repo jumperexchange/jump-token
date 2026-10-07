@@ -1,0 +1,59 @@
+{
+  "_comment": "Configuration for ApplyChainUpdates.s.sol. Run with: VIA_JSON_FILE=true forge script script/setup/ApplyChainUpdates.s.sol ... The destPools/destToken values below are PLACEHOLDERS that document the schema; replace every one with a deployed address. Replacing only sourcePool is rejected - the run fails naming the entry that still holds a placeholder.",
+  "sourcePool": "0xA8452Ec99ce0C64f20701dB7dD3abDb607c00496",
+  "remoteChains": [
+    {
+      "destChain": "MANTLE_SEPOLIA",
+      "destPools": [
+        "0x0000000000000000000000000000000000000001"
+      ],
+      "destToken": "0x0000000000000000000000000000000000000002",
+      "outboundRateLimit": {
+        "enabled": false,
+        "capacity": 0,
+        "rate": 0
+      },
+      "inboundRateLimit": {
+        "enabled": false,
+        "capacity": 0,
+        "rate": 0
+      }
+    },
+    {
+      "destChain": "PLUME_TESTNET",
+      "destPools": [
+        "0x0000000000000000000000000000000000000003",
+        "0x0000000000000000000000000000000000000004"
+      ],
+      "destToken": "0x0000000000000000000000000000000000000005",
+      "outboundRateLimit": {
+        "enabled": true,
+        "capacity": 1000000000000000000000,
+        "rate": 100000000000000000
+      },
+      "inboundRateLimit": {
+        "enabled": true,
+        "capacity": 1000000000000000000000,
+        "rate": 100000000000000000
+      }
+    },
+    {
+      "destChain": "SOLANA_DEVNET",
+      "destChainFamily": "svm",
+      "destPools": [
+        "3emsAVdmGKERbHjmGfQ6oZ1e35dkf5iYcS6U4CPKFVaa"
+      ],
+      "destToken": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "outboundRateLimit": {
+        "enabled": false,
+        "capacity": 0,
+        "rate": 0
+      },
+      "inboundRateLimit": {
+        "enabled": false,
+        "capacity": 0,
+        "rate": 0
+      }
+    }
+  ]
+}
