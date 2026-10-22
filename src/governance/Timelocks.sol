@@ -20,8 +20,10 @@ library Timelocks {
     function _initCode(address safe, uint256 initialDelay) internal pure returns (bytes memory) {
         address[] memory roles = new address[](1);
         roles[0] = safe;
-        return
-            abi.encodePacked(type(TimelockController).creationCode, abi.encode(initialDelay, roles, roles, address(0)));
+        bytes memory args = abi.encode(initialDelay, roles, roles, address(0));
+        // Init code is creation code followed by the ABI-encoded constructor args, never hashed as a key.
+        // forge-lint: disable-next-line(encode-packed-collision)
+        return abi.encodePacked(type(TimelockController).creationCode, args);
     }
 
     function _predict(address safe, uint256 initialDelay, bytes32 salt) internal pure returns (address) {

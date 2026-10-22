@@ -65,6 +65,7 @@ contract DeployTimelock is Script {
         }
 
         vm.startBroadcast();
+        // forge-lint: disable-next-line(unused-return)
         (, address broadcaster,) = vm.readCallers();
         require(
             broadcaster != _tokenDeployer(),

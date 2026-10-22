@@ -88,6 +88,7 @@ contract MigrateTokenAdmin is Script {
             "simulate: timelock operation not done"
         );
         require(p.token.totalSupply() == supply, "simulate: total supply changed");
+        // forge-lint: disable-next-line(incorrect-strict-equality)
         require(p.token.balanceOf(p.treasury) == treasuryBalance, "simulate: treasury balance changed");
         console.log("Simulation OK: both Safe transactions executed; end state verified.");
     }
@@ -129,6 +130,8 @@ contract MigrateTokenAdmin is Script {
     function _checkBeforeAccept(Inputs memory p) internal view {
         (address pending, uint48 schedule) = p.token.pendingDefaultAdmin();
         require(pending == p.govTimelock, "accept: GOV_TIMELOCK is not the pending admin");
+        // Mirrors the token's own acceptance rule (schedule strictly in the past).
+        // forge-lint: disable-next-line(block-timestamp)
         require(schedule < block.timestamp, "accept: must land in a later block than begin");
         require(p.token.defaultAdmin() == p.treasury, "accept: TREASURY_SAFE is not the token admin");
         require(
