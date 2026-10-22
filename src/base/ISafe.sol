@@ -41,6 +41,8 @@ interface ISafe {
         uint256 _nonce
     ) external view returns (bytes32);
 
+    function approveHash(bytes32 hashToApprove) external;
+
     function execTransaction(
         address to,
         uint256 value,

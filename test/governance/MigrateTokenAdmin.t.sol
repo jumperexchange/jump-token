@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {CrossChainToken} from "@chainlink/contracts-ccip/contracts/tokens/CrossChainToken.sol";
+import {TimelockController} from "@openzeppelin/contracts@5.3.0/governance/TimelockController.sol";
+import {CctActions} from "../../src/actions/CctActions.sol";
+import {ISafe} from "../../src/base/ISafe.sol";
+import {Timelocks} from "../../src/governance/Timelocks.sol";
+import {DeployTimelock} from "../../script/governance/DeployTimelock.s.sol";
+import {MigrateTokenAdmin} from "../../script/governance/MigrateTokenAdmin.s.sol";
+
+address constant TOKEN = 0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0;
+address constant TREASURY_SAFE = 0x58A63F2F641c7563624Fa3aFc1Bf5cC427AD0937;
+address constant GOV_SAFE = 0xf9c14a3e10a5F31Ad21a64937c32a501C397247B;
+address constant GOV_TIMELOCK = 0xD472d7Fa39fD67Aff3fd41946fFcE0566D9457a4;
+address constant TOKEN_DEPLOYER = 0x8E074360EBe367558EB5363eabE601eB396Ac450;
+
+contract DeployTimelockHarness is DeployTimelock {
+    address internal immutable tokenDeployer;
+
+    constructor(address tokenDeployer_) {
+        tokenDeployer = tokenDeployer_;
+    }
+
+    function _tokenDeployer() internal view override returns (address) {
+        return tokenDeployer;
+    }
+
+    function _inputs() internal pure override returns (address, uint256, bytes32) {
+        return (GOV_SAFE, 0, bytes32(0));
+    }
+}
+
+contract MigrateHarness is MigrateTokenAdmin {
+    function _inputs() internal pure override returns (Inputs memory) {
+        return Inputs(CrossChainToken(TOKEN), TREASURY_SAFE, GOV_SAFE, GOV_TIMELOCK);
+    }
+
+    function deployTimelock() external {
+        _ensureTimelock(_inputs());
+    }
+
+    function execBegin() external {
+        Inputs memory p = _inputs();
+        _checkBeforeBegin(p);
+        _execOnFork(ISafe(TREASURY_SAFE), _beginCalls(p));
+    }
+
+    function execAccept() external returns (bytes32 operationId) {
+        CctActions.Call[] memory wrapped;
+        (wrapped, operationId) = Timelocks._wrapZeroDelay(GOV_TIMELOCK, _acceptCalls(_inputs()), ACCEPT_SALT);
+        _execOnFork(ISafe(GOV_SAFE), wrapped);
+    }
+
+    function wrapAccept() external view {
+        Timelocks._wrapZeroDelay(GOV_TIMELOCK, _acceptCalls(_inputs()), ACCEPT_SALT);
+    }
+}
+
+/// @notice Mainnet fork, pinned before the migration: the real token, Safes and owners. Skipped when
+///         ETHEREUM_MAINNET_RPC_URL is unset.
+contract MigrateTokenAdminForkTest is Test {
+    uint256 internal constant FORK_BLOCK = 26248307;
+
+    MigrateHarness internal migrate;
+
+    function setUp() public {
+        string memory rpc = vm.envOr("ETHEREUM_MAINNET_RPC_URL", string(""));
+        if (bytes(rpc).length == 0) vm.skip(true);
+        vm.createSelectFork(rpc, FORK_BLOCK);
+        migrate = new MigrateHarness();
+    }
+
+    function test_PredictedTimelockAddressIsPinned() public pure {
+        assertEq(Timelocks._predict(GOV_SAFE, 0, bytes32(0)), GOV_TIMELOCK);
+    }
+
+    function test_Simulate_EndsWithGovernanceTimelockAsOnlyAdmin() public {
+        migrate.simulate();
+    }
+
+    function test_DeployTimelock_FrontRunDeployIsAcceptedNotRedeployed() public {
+        vm.prank(makeAddr("frontrunner"));
+        (bool ok,) = Timelocks.CREATE2_FACTORY.call(abi.encodePacked(bytes32(0), Timelocks._initCode(GOV_SAFE, 0)));
+        assertTrue(ok);
+
+        assertEq(new DeployTimelockHarness(TOKEN_DEPLOYER).run(), GOV_TIMELOCK);
+    }
+
+    function test_DeployTimelock_RefusesTokenDeployerAsBroadcaster() public {
+        // Under forge test, a bare startBroadcast() broadcasts from DEFAULT_SENDER.
+        DeployTimelockHarness script = new DeployTimelockHarness(DEFAULT_SENDER);
+        uint64 nonceBefore = vm.getNonce(DEFAULT_SENDER);
+
+        vm.expectRevert(
+            bytes("DeployTimelock: broadcaster is TOKEN_DEPLOYER; use another key so the token deploy nonce stays free")
+        );
+        script.run();
+
+        assertEq(GOV_TIMELOCK.code.length, 0);
+        assertEq(vm.getNonce(DEFAULT_SENDER), nonceBefore);
+    }
+
+    function test_DeployTimelock_DeploysFromAnotherKey() public {
+        DeployTimelockHarness script = new DeployTimelockHarness(TOKEN_DEPLOYER);
+
+        assertEq(script.run(), GOV_TIMELOCK);
+        assertGt(GOV_TIMELOCK.code.length, 0);
+    }
+
+    function test_RequireConfigured_RejectsTimelockOfAnotherSafe() public {
+        migrate.deployTimelock();
+        vm.expectRevert();
+        this.requireConfigured(GOV_TIMELOCK, TREASURY_SAFE);
+    }
+
+    function test_RequireConfigured_RejectsOpenExecutor() public {
+        migrate.deployTimelock();
+        TimelockController tl = TimelockController(payable(GOV_TIMELOCK));
+        bytes32 executorRole = tl.EXECUTOR_ROLE();
+        vm.prank(GOV_TIMELOCK);
+        tl.grantRole(executorRole, address(0));
+
+        vm.expectRevert(bytes("Timelocks: executor role is open to anyone"));
+        this.requireConfigured(GOV_TIMELOCK, GOV_SAFE);
+    }
+
+    function test_Accept_InSameBlockAsBeginReverts() public {
+        migrate.deployTimelock();
+        migrate.execBegin();
+        vm.expectRevert();
+        migrate.execAccept();
+    }
+
+    function test_Accept_NobodyButGovSafeCanExecute() public {
+        migrate.deployTimelock();
+        migrate.execBegin();
+        vm.roll(block.number + 1);
+        vm.warp(block.timestamp + 12);
+
+        TimelockController tl = TimelockController(payable(GOV_TIMELOCK));
+        address[] memory targets = new address[](1);
+        targets[0] = TOKEN;
+        bytes[] memory payloads = new bytes[](1);
+        payloads[0] = abi.encodeCall(CrossChainToken(TOKEN).acceptDefaultAdminTransfer, ());
+        vm.prank(makeAddr("attacker"));
+        vm.expectRevert();
+        tl.scheduleBatch(targets, new uint256[](1), payloads, bytes32(0), bytes32(0), 0);
+    }
+
+    function test_Accept_CannotBeReplayed() public {
+        migrate.deployTimelock();
+        migrate.execBegin();
+        vm.roll(block.number + 1);
+        vm.warp(block.timestamp + 12);
+        bytes32 operationId = migrate.execAccept();
+        assertTrue(TimelockController(payable(GOV_TIMELOCK)).isOperationDone(operationId));
+
+        vm.expectRevert();
+        migrate.wrapAccept();
+    }
+
+    function requireConfigured(address timelock, address safe) external view {
+        Timelocks._requireConfigured(timelock, safe, 0, bytes32(0));
+    }
+}
