@@ -30,8 +30,20 @@ library Timelocks {
         return VM.computeCreate2Address(salt, keccak256(_initCode(safe, initialDelay)), CREATE2_FACTORY);
     }
 
-    /// @notice Deploys the timelock through the CREATE2 factory and returns its address.
+    /// @notice Deploys the timelock through the CREATE2 factory and returns its address. Call it only
+    ///         inside a broadcast.
+    /// @dev Under a broadcast, forge routes `new{salt}` through CREATE2_FACTORY and records a contract
+    ///      creation, so `forge script --verify` verifies it. Outside a broadcast, `new{salt}` deploys
+    ///      from the calling contract instead; use `_deployOnFork` there.
     function _deploy(address safe, uint256 initialDelay, bytes32 salt) internal returns (address timelock) {
+        address[] memory roles = new address[](1);
+        roles[0] = safe;
+        timelock = address(new TimelockController{salt: salt}(initialDelay, roles, roles, address(0)));
+    }
+
+    /// @notice Deploys the timelock by calling CREATE2_FACTORY directly, for local fork simulation where
+    ///         nothing is broadcast.
+    function _deployOnFork(address safe, uint256 initialDelay, bytes32 salt) internal returns (address timelock) {
         // The factory has no ABI: its calldata is the raw salt || initCode.
         // solhint-disable-next-line avoid-low-level-calls
         (bool ok, bytes memory ret) = CREATE2_FACTORY.call(abi.encodePacked(salt, _initCode(safe, initialDelay)));

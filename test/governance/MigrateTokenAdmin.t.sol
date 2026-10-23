@@ -92,18 +92,26 @@ contract MigrateTokenAdminForkTest is Test {
         assertEq(new DeployTimelockHarness(TOKEN_DEPLOYER).run(), GOV_TIMELOCK);
     }
 
-    function test_DeployTimelock_RefusesTokenDeployerAsBroadcaster() public {
+    function test_DeployTimelock_RefusesTokenDeployerAtNonceZero() public {
         // Under forge test, a bare startBroadcast() broadcasts from DEFAULT_SENDER.
         DeployTimelockHarness script = new DeployTimelockHarness(DEFAULT_SENDER);
-        uint64 nonceBefore = vm.getNonce(DEFAULT_SENDER);
+        vm.setNonceUnsafe(DEFAULT_SENDER, 0);
 
         vm.expectRevert(
-            bytes("DeployTimelock: broadcaster is TOKEN_DEPLOYER; use another key so the token deploy nonce stays free")
+            bytes("DeployTimelock: broadcaster is TOKEN_DEPLOYER at nonce 0; deploy the token first or use another key")
         );
         script.run();
 
         assertEq(GOV_TIMELOCK.code.length, 0);
-        assertEq(vm.getNonce(DEFAULT_SENDER), nonceBefore);
+        assertEq(vm.getNonce(DEFAULT_SENDER), 0);
+    }
+
+    function test_DeployTimelock_AcceptsTokenDeployerAfterTokenDeploy() public {
+        DeployTimelockHarness script = new DeployTimelockHarness(DEFAULT_SENDER);
+        vm.setNonceUnsafe(DEFAULT_SENDER, 1);
+
+        assertEq(script.run(), GOV_TIMELOCK);
+        Timelocks._requireConfigured(GOV_TIMELOCK, GOV_SAFE, 0, bytes32(0));
     }
 
     function test_DeployTimelock_DeploysFromAnotherKey() public {

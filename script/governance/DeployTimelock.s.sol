@@ -13,11 +13,12 @@ import {Timelocks} from "../../src/governance/Timelocks.sol";
 /// by anyone else, since the address commits to the constructor arguments), the script verifies it
 /// and returns without broadcasting.
 ///
-/// The sender is irrelevant to the address, and the script refuses to broadcast from TOKEN_DEPLOYER:
-/// on a chain whose token is not deployed yet, that would spend the nonce the token address depends on.
+/// The sender is irrelevant to the address. The script refuses to broadcast from TOKEN_DEPLOYER while
+/// its nonce is still 0 on this chain: the token address depends on that nonce. Once the token is
+/// deployed there, the deployer key may send the timelock deploy.
 ///
 /// Environment Variables:
-///   TOKEN_DEPLOYER     (required) the token deployer key's address; the broadcaster must differ
+///   TOKEN_DEPLOYER     (required) the token deployer key's address; refused as broadcaster at nonce 0
 ///   TIMELOCK_SAFE      (required) the Safe that will propose and execute
 ///   TIMELOCK_DELAY     (required) initial min delay in seconds; part of the address
 ///   TIMELOCK_SALT      (optional) bytes32 CREATE2 salt, default 0x0
@@ -25,7 +26,8 @@ import {Timelocks} from "../../src/governance/Timelocks.sol";
 ///                      change cannot silently move the timelock to another address on a new chain
 ///
 ///   forge script script/governance/DeployTimelock.s.sol --sig "predict()" --rpc-url <url>
-///   forge script script/governance/DeployTimelock.s.sol --rpc-url <url> --account <name> --broadcast
+///   forge script script/governance/DeployTimelock.s.sol --rpc-url <url> --account <name> --broadcast \
+///     --verify   # reads ETHERSCAN_API_KEY from the environment
 contract DeployTimelock is Script {
     function predict() public view returns (address predicted) {
         (address safe, uint256 delay, bytes32 salt) = _inputs();
@@ -68,8 +70,8 @@ contract DeployTimelock is Script {
         // forge-lint: disable-next-line(unused-return)
         (, address broadcaster,) = vm.readCallers();
         require(
-            broadcaster != _tokenDeployer(),
-            "DeployTimelock: broadcaster is TOKEN_DEPLOYER; use another key so the token deploy nonce stays free"
+            broadcaster != _tokenDeployer() || vm.getNonce(broadcaster) > 0,
+            "DeployTimelock: broadcaster is TOKEN_DEPLOYER at nonce 0; deploy the token first or use another key"
         );
         timelock = Timelocks._deploy(safe, delay, salt);
         vm.stopBroadcast();
