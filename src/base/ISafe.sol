@@ -18,6 +18,8 @@ interface ISafe {
         address payable paymentReceiver
     ) external;
 
+    function VERSION() external view returns (string memory);
+
     function nonce() external view returns (uint256);
 
     function domainSeparator() external view returns (bytes32);

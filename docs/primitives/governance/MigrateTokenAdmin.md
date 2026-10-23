@@ -11,18 +11,19 @@ destructive: false
 
 # MigrateTokenAdmin
 
-Moves a CrossChainToken's admin authority from the Treasury Safe to the Governance Safe's timelock (0 delay) in two Safe transactions: 1. `begin` - Treasury Safe: beginDefaultAdminTransfer(govTimelock), grantRole(BURN_MINT_ADMIN_ROLE, govTimelock), setCCIPAdmin(govTimelock) 2. `accept` - Governance Safe, through the timelock (scheduleBatch + executeBatch in one Safe transaction): acceptDefaultAdminTransfer(), revokeRole(BURN_MINT_ADMIN_ROLE, treasury) Nothing here broadcasts. `begin` and `accept` check the live state, print the exact Safe transaction with its hashes for the signers to compare against their device, and write a Transaction Builder batch. `simulate` executes both Safe transactions on the fork through the real Safes (owner approvals pranked) and checks the end state. `accept` can be built before `begin` lands: it then executes `begin` on the local fork first.
+Moves a CrossChainToken's admin authority from the Treasury Safe to the Governance Safe's timelock (0 delay) in two Safe transactions: 1. `begin` - Treasury Safe: beginDefaultAdminTransfer(govTimelock), grantRole(BURN_MINT_ADMIN_ROLE, govTimelock), setCCIPAdmin(govTimelock) 2. `accept` - Governance Safe, through the timelock (scheduleBatch + executeBatch in one Safe transaction): acceptDefaultAdminTransfer(), revokeRole(BURN_MINT_ADMIN_ROLE, treasury) Nothing here broadcasts. `begin` and `accept` check the live state, print the exact Safe transaction with its hashes for the signers to compare against their device, and write a Transaction Builder batch.
 
 ## Inputs
 
 | Env var | Description |
 | --- | --- |
 | `GOV_SAFE` | See the script header. |
+| `GOV_SAFE_NONCE` | See the script header. |
 | `GOV_TIMELOCK` | See the script header. |
 | `GOV_TIMELOCK_SALT` | See the script header. |
-| `SAFE_NONCE` | See the script header. |
 | `TOKEN` | See the script header. |
 | `TREASURY_SAFE` | See the script header. |
+| `TREASURY_SAFE_NONCE` | See the script header. |
 
 ## Reference
 

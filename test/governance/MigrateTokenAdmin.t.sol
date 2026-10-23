@@ -3,6 +3,10 @@ pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {CrossChainToken} from "@chainlink/contracts-ccip/contracts/tokens/CrossChainToken.sol";
+import {IAccessControl} from "@openzeppelin/contracts@5.3.0/access/IAccessControl.sol";
+import {
+    IAccessControlDefaultAdminRules
+} from "@openzeppelin/contracts@5.3.0/access/extensions/IAccessControlDefaultAdminRules.sol";
 import {TimelockController} from "@openzeppelin/contracts@5.3.0/governance/TimelockController.sol";
 import {CctActions} from "../../src/actions/CctActions.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
@@ -111,8 +115,57 @@ contract MigrateTokenAdminForkTest is Test {
 
     function test_RequireConfigured_RejectsTimelockOfAnotherSafe() public {
         migrate.deployTimelock();
-        vm.expectRevert();
+        vm.expectRevert(
+            bytes(
+                string.concat(
+                    "Timelocks: ",
+                    vm.toString(GOV_TIMELOCK),
+                    " is not the CREATE2 timelock of Safe ",
+                    vm.toString(TREASURY_SAFE),
+                    " (check the Safe, initial delay and salt)"
+                )
+            )
+        );
         this.requireConfigured(GOV_TIMELOCK, TREASURY_SAFE);
+    }
+
+    function test_Begin_RequiresTimelockOnChain() public {
+        vm.expectRevert(
+            bytes(
+                "GOV_TIMELOCK is not deployed on this chain: run DeployTimelock first (simulate() deploys it on the fork)"
+            )
+        );
+        migrate.begin();
+    }
+
+    function test_Begin_BuildsAgainstDeployedTimelock() public {
+        migrate.deployTimelock();
+        assertNotEq(migrate.begin(), bytes32(0));
+    }
+
+    function test_Begin_RejectsSafeThatIsNotV150() public {
+        migrate.deployTimelock();
+        vm.mockCall(TREASURY_SAFE, abi.encodeCall(ISafe.VERSION, ()), abi.encode("1.4.1"));
+        vm.expectRevert(bytes(string.concat("Safe ", vm.toString(TREASURY_SAFE), " is not v1.5.0")));
+        migrate.begin();
+    }
+
+    function test_Accept_BuildsInSameBlockAsBegin() public {
+        migrate.deployTimelock();
+        migrate.execBegin();
+        assertNotEq(migrate.accept(), bytes32(0));
+    }
+
+    function test_Accept_RechecksTimelockRoles() public {
+        migrate.deployTimelock();
+        migrate.execBegin();
+        TimelockController tl = TimelockController(payable(GOV_TIMELOCK));
+        bytes32 executorRole = tl.EXECUTOR_ROLE();
+        vm.prank(GOV_TIMELOCK);
+        tl.revokeRole(executorRole, GOV_SAFE);
+
+        vm.expectRevert(bytes("Timelocks: Safe lost EXECUTOR_ROLE"));
+        migrate.accept();
     }
 
     function test_RequireConfigured_RejectsOpenExecutor() public {
@@ -129,7 +182,13 @@ contract MigrateTokenAdminForkTest is Test {
     function test_Accept_InSameBlockAsBeginReverts() public {
         migrate.deployTimelock();
         migrate.execBegin();
-        vm.expectRevert();
+        (, uint48 schedule) = CrossChainToken(TOKEN).pendingDefaultAdmin();
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IAccessControlDefaultAdminRules.AccessControlEnforcedDefaultAdminDelay.selector, schedule
+            )
+        );
         migrate.execAccept();
     }
 
@@ -144,8 +203,12 @@ contract MigrateTokenAdminForkTest is Test {
         targets[0] = TOKEN;
         bytes[] memory payloads = new bytes[](1);
         payloads[0] = abi.encodeCall(CrossChainToken(TOKEN).acceptDefaultAdminTransfer, ());
-        vm.prank(makeAddr("attacker"));
-        vm.expectRevert();
+        address attacker = makeAddr("attacker");
+        bytes32 proposerRole = tl.PROPOSER_ROLE();
+        vm.prank(attacker);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, attacker, proposerRole)
+        );
         tl.scheduleBatch(targets, new uint256[](1), payloads, bytes32(0), bytes32(0), 0);
     }
 
@@ -157,7 +220,9 @@ contract MigrateTokenAdminForkTest is Test {
         bytes32 operationId = migrate.execAccept();
         assertTrue(TimelockController(payable(GOV_TIMELOCK)).isOperationDone(operationId));
 
-        vm.expectRevert();
+        vm.expectRevert(
+            bytes(string.concat("Timelocks: operation ", vm.toString(operationId), " already exists; use a new salt"))
+        );
         migrate.wrapAccept();
     }
 

@@ -6,6 +6,7 @@ import {CrossChainToken} from "@chainlink/contracts-ccip/contracts/tokens/CrossC
 import {TimelockController} from "@openzeppelin/contracts@5.3.0/governance/TimelockController.sol";
 import {CctActions} from "../../src/actions/CctActions.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
+import {OutcomeLog} from "../../src/base/OutcomeLog.sol";
 import {SafeMode} from "../../src/base/SafeMode.sol";
 import {SafeTxHash} from "../../src/base/SafeTxHash.sol";
 import {Timelocks} from "../../src/governance/Timelocks.sol";
@@ -21,8 +22,9 @@ import {Timelocks} from "../../src/governance/Timelocks.sol";
 ///
 ///         Nothing here broadcasts. `begin` and `accept` check the live state, print the exact Safe
 ///         transaction with its hashes for the signers to compare against their device, and write a
-///         Transaction Builder batch. `simulate` executes both Safe transactions on the fork through
-///         the real Safes (owner approvals pranked) and checks the end state.
+///         Transaction Builder batch. Both require GOV_TIMELOCK deployed on-chain and the Safes to be
+///         v1.5.0. `simulate` executes both Safe transactions on the fork through the real Safes (owner
+///         approvals pranked) and checks the end state; it deploys the timelock on the fork if needed.
 ///
 ///         `accept` can be built before `begin` lands: it then executes `begin` on the local fork first.
 ///         On-chain, `accept` must land in a later block than `begin` (AccessControlDefaultAdminRules
@@ -30,12 +32,13 @@ import {Timelocks} from "../../src/governance/Timelocks.sol";
 ///         resubmitted.
 ///
 /// Environment Variables:
-///   TOKEN              (required) the CrossChainToken
-///   TREASURY_SAFE      (required) current admin
-///   GOV_SAFE           (required) the Governance Safe
-///   GOV_TIMELOCK       (required) its CREATE2 timelock, deployed with 0 initial delay
-///   GOV_TIMELOCK_SALT  (optional) the timelock's CREATE2 salt, default 0x0
-///   SAFE_NONCE         (optional) build for a later Safe nonce than the current one
+///   TOKEN                (required) the CrossChainToken
+///   TREASURY_SAFE        (required) current admin
+///   GOV_SAFE             (required) the Governance Safe
+///   GOV_TIMELOCK         (required) its CREATE2 timelock, deployed with 0 initial delay
+///   GOV_TIMELOCK_SALT    (optional) the timelock's CREATE2 salt, default 0x0
+///   TREASURY_SAFE_NONCE  (optional) build `begin` for a later Treasury Safe nonce than the current one
+///   GOV_SAFE_NONCE       (optional) build `accept` for a later Governance Safe nonce than the current one
 ///
 ///   forge script script/governance/MigrateTokenAdmin.s.sol --sig "simulate()" --rpc-url <url>
 ///   forge script script/governance/MigrateTokenAdmin.s.sol --sig "begin()" --rpc-url <url>
@@ -56,18 +59,30 @@ contract MigrateTokenAdmin is Script {
 
     function begin() external returns (bytes32 safeTxHash) {
         Inputs memory p = _inputs();
-        _ensureTimelock(p);
+        _checkTimelock(p);
         _checkBeforeBegin(p);
-        safeTxHash = _review("jump-gov-begin", ISafe(p.treasury), _beginCalls(p));
+        safeTxHash = _review(
+            "jump-gov-begin",
+            "begin the token admin transfer to the Governance timelock",
+            ISafe(p.treasury),
+            vm.envOr("TREASURY_SAFE_NONCE", ISafe(p.treasury).nonce()),
+            _beginCalls(p)
+        );
     }
 
     function accept() external returns (bytes32 safeTxHash) {
         Inputs memory p = _inputs();
-        _ensureTimelock(p);
+        _checkTimelock(p);
         _ensureBegun(p);
         _checkBeforeAccept(p);
         (CctActions.Call[] memory wrapped,) = Timelocks._wrapZeroDelay(p.govTimelock, _acceptCalls(p), ACCEPT_SALT);
-        safeTxHash = _review("jump-gov-accept", ISafe(p.govSafe), wrapped);
+        safeTxHash = _review(
+            "jump-gov-accept",
+            "accept the token admin transfer through the Governance timelock",
+            ISafe(p.govSafe),
+            vm.envOr("GOV_SAFE_NONCE", ISafe(p.govSafe).nonce()),
+            wrapped
+        );
     }
 
     function simulate() external {
@@ -76,6 +91,7 @@ contract MigrateTokenAdmin is Script {
         uint256 treasuryBalance = p.token.balanceOf(p.treasury);
 
         _ensureTimelock(p);
+        _checkTimelock(p);
         _ensureBegun(p);
         _checkBeforeAccept(p);
         (CctActions.Call[] memory wrapped, bytes32 operationId) =
@@ -114,8 +130,15 @@ contract MigrateTokenAdmin is Script {
 
     // ---------------------------------------------------------------- state checks
 
-    function _checkBeforeBegin(Inputs memory p) internal view {
+    function _checkTimelock(Inputs memory p) internal view {
+        require(
+            p.govTimelock.code.length > 0,
+            "GOV_TIMELOCK is not deployed on this chain: run DeployTimelock first (simulate() deploys it on the fork)"
+        );
         Timelocks._requireConfigured(p.govTimelock, p.govSafe, 0, vm.envOr("GOV_TIMELOCK_SALT", bytes32(0)));
+    }
+
+    function _checkBeforeBegin(Inputs memory p) internal view {
         require(p.treasury.code.length > 0 && p.govSafe.code.length > 0, "Safe without code on this chain");
         require(p.token.defaultAdmin() == p.treasury, "begin: TREASURY_SAFE is not the token admin");
         (address pending,) = p.token.pendingDefaultAdmin();
@@ -169,70 +192,97 @@ contract MigrateTokenAdmin is Script {
         );
     }
 
-    /// @dev On a fork where `begin` has not landed, executes it through the Treasury Safe and moves
-    ///      one block on, so `accept` is built and checked against the state it will meet.
+    /// @dev On a fork where `begin` has not landed, executes it through the Treasury Safe. Then, if the
+    ///      transfer schedule has not passed yet (begin landed in the latest block), moves one block on:
+    ///      the real `accept` lands in a later block, so it is built and checked against that state.
     function _ensureBegun(Inputs memory p) internal {
         (address pending,) = p.token.pendingDefaultAdmin();
-        if (pending == p.govTimelock) return;
-        console.log("begin is not on-chain: executing it on the local fork first (nothing is sent).");
-        _checkBeforeBegin(p);
-        _execOnFork(ISafe(p.treasury), _beginCalls(p));
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 12);
+        if (pending != p.govTimelock) {
+            console.log("begin is not on-chain: executing it on the local fork first (nothing is sent).");
+            _checkBeforeBegin(p);
+            _execOnFork(ISafe(p.treasury), _beginCalls(p));
+        }
+        (, uint48 schedule) = p.token.pendingDefaultAdmin();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (schedule >= block.timestamp) {
+            vm.roll(block.number + 1);
+            vm.warp(block.timestamp + 12);
+        }
     }
 
-    function _encode(CctActions.Call[] memory calls)
+    /// @dev The Safe UI pairs a 1.5.0 Safe with the 1.5.0 MultiSendCallOnly; any other pairing gives a
+    ///      safeTxHash the signers' devices will not show. A DELEGATECALL to an address without code
+    ///      succeeds and does nothing, so the MultiSendCallOnly must exist on this chain.
+    function _encode(ISafe safe, CctActions.Call[] memory calls)
         internal
-        pure
+        view
         returns (address to, uint256 value, bytes memory data, uint8 operation)
     {
+        require(
+            keccak256(bytes(safe.VERSION())) == keccak256("1.5.0"),
+            string.concat("Safe ", vm.toString(address(safe)), " is not v1.5.0")
+        );
         (to, value, data, operation) = SafeMode._encodeForSafe(calls);
-        if (operation == 1) to = MULTI_SEND_CALL_ONLY_150;
+        if (operation == 1) {
+            require(MULTI_SEND_CALL_ONLY_150.code.length > 0, "MultiSendCallOnly 1.5.0 not deployed on this chain");
+            to = MULTI_SEND_CALL_ONLY_150;
+        }
     }
 
     /// @dev Prints the exact Safe transaction and its hashes, cross-checked against the Safe itself,
     ///      and writes the Transaction Builder batch. Signers compare `safeTxHash` with their device.
-    function _review(string memory batchName, ISafe safe, CctActions.Call[] memory calls)
-        internal
-        returns (bytes32 safeTxHash)
-    {
-        (address to, uint256 value, bytes memory data, uint8 operation) = _encode(calls);
-        uint256 nonce = vm.envOr("SAFE_NONCE", safe.nonce());
-        require(nonce >= safe.nonce(), "SAFE_NONCE is below the Safe's current nonce");
-
-        SafeTxHash.SafeTx memory t = SafeTxHash.SafeTx({
-            to: to,
-            value: value,
-            data: data,
-            operation: operation,
-            safeTxGas: 0,
-            baseGas: 0,
-            gasPrice: 0,
-            gasToken: address(0),
-            refundReceiver: address(0),
-            nonce: nonce
-        });
-        bytes32 domain = SafeTxHash._domainSeparator(block.chainid, address(safe));
-        require(domain == safe.domainSeparator(), "local domain separator != Safe.domainSeparator");
-        safeTxHash = SafeTxHash._compute(block.chainid, address(safe), t);
-        require(
-            safeTxHash == safe.getTransactionHash(to, value, data, operation, 0, 0, 0, address(0), address(0), nonce),
-            "local safeTxHash != Safe.getTransactionHash"
-        );
+    function _review(
+        string memory batchName,
+        string memory action,
+        ISafe safe,
+        uint256 nonce,
+        CctActions.Call[] memory calls
+    ) internal returns (bytes32 safeTxHash) {
+        require(nonce >= safe.nonce(), "Safe nonce override is below the Safe's current nonce");
+        SafeTxHash.SafeTx memory t = _safeTx(safe, nonce, calls);
+        safeTxHash = _checkedHash(safe, t);
 
         SafeMode._emitBatch(batchName, address(safe), calls);
         _logSafe(safe);
         console.log("Safe transaction (safeTxGas, baseGas, gasPrice 0; no gas token or refund receiver):");
         console.log(string.concat("  chainId:     ", vm.toString(block.chainid)));
-        console.log(string.concat("  to:          ", vm.toString(to)));
-        console.log(string.concat("  value:       ", vm.toString(value)));
-        console.log(string.concat("  operation:   ", vm.toString(operation)));
-        console.log(string.concat("  nonce:       ", vm.toString(nonce)));
-        console.log(string.concat("  data:        ", vm.toString(data)));
-        console.log(string.concat("  domainHash:  ", vm.toString(domain)));
+        console.log(string.concat("  to:          ", vm.toString(t.to)));
+        console.log(string.concat("  value:       ", vm.toString(t.value)));
+        console.log(string.concat("  operation:   ", vm.toString(t.operation)));
+        console.log(string.concat("  nonce:       ", vm.toString(t.nonce)));
+        console.log(string.concat("  data:        ", vm.toString(t.data)));
+        console.log(
+            string.concat("  domainHash:  ", vm.toString(SafeTxHash._domainSeparator(block.chainid, address(safe))))
+        );
         console.log(string.concat("  messageHash: ", vm.toString(SafeTxHash._structHash(t))));
         console.log(string.concat("  safeTxHash:  ", vm.toString(safeTxHash)));
         console.log("A signing device that shows any other safeTxHash is signing something else: stop.");
+        console.log(OutcomeLog._lineFor(action, false));
+    }
+
+    function _safeTx(ISafe safe, uint256 nonce, CctActions.Call[] memory calls)
+        private
+        view
+        returns (SafeTxHash.SafeTx memory t)
+    {
+        (t.to, t.value, t.data, t.operation) = _encode(safe, calls);
+        t.nonce = nonce;
+    }
+
+    /// @dev The local safeTxHash, required to equal the Safe's own computation.
+    function _checkedHash(ISafe safe, SafeTxHash.SafeTx memory t) private view returns (bytes32 safeTxHash) {
+        require(
+            SafeTxHash._domainSeparator(block.chainid, address(safe)) == safe.domainSeparator(),
+            "local domain separator != Safe.domainSeparator"
+        );
+        safeTxHash = SafeTxHash._compute(block.chainid, address(safe), t);
+        require(
+            safeTxHash
+                == safe.getTransactionHash(
+                    t.to, t.value, t.data, t.operation, 0, 0, 0, address(0), address(0), t.nonce
+                ),
+            "local safeTxHash != Safe.getTransactionHash"
+        );
     }
 
     function _logSafe(ISafe safe) private view {
@@ -255,7 +305,7 @@ contract MigrateTokenAdmin is Script {
     /// @dev Executes the Safe transaction for `calls` on the fork through the real Safe: `threshold`
     ///      owners approve the hash (pranked), then `execTransaction` runs with approved-hash signatures.
     function _execOnFork(ISafe safe, CctActions.Call[] memory calls) internal {
-        (address to, uint256 value, bytes memory data, uint8 operation) = _encode(calls);
+        (address to, uint256 value, bytes memory data, uint8 operation) = _encode(safe, calls);
         uint256 nonce = safe.nonce();
         bytes32 hash = safe.getTransactionHash(to, value, data, operation, 0, 0, 0, address(0), address(0), nonce);
 
