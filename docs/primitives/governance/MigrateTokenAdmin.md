@@ -22,6 +22,7 @@ Moves a CrossChainToken's admin authority from the Treasury Safe to the Governan
 | `GOV_TIMELOCK` | See the script header. |
 | `GOV_TIMELOCK_SALT` | See the script header. |
 | `TOKEN` | See the script header. |
+| `TOKEN_DEPLOYER` | See the script header. |
 | `TREASURY_SAFE` | See the script header. |
 | `TREASURY_SAFE_NONCE` | See the script header. |
 

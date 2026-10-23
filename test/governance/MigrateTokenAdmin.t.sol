@@ -38,7 +38,7 @@ contract DeployTimelockHarness is DeployTimelock {
 
 contract MigrateHarness is MigrateTokenAdmin {
     function _inputs() internal pure override returns (Inputs memory) {
-        return Inputs(CrossChainToken(TOKEN), TREASURY_SAFE, GOV_SAFE, GOV_TIMELOCK);
+        return Inputs(CrossChainToken(TOKEN), TREASURY_SAFE, GOV_SAFE, GOV_TIMELOCK, TOKEN_DEPLOYER);
     }
 
     function deployTimelock() external {
@@ -158,6 +158,72 @@ contract MigrateTokenAdminForkTest is Test {
         migrate.begin();
     }
 
+    function test_Begin_RejectsGovSafeThatIsNotV150() public {
+        migrate.deployTimelock();
+        vm.mockCall(GOV_SAFE, abi.encodeCall(ISafe.VERSION, ()), abi.encode("1.4.1"));
+        vm.expectRevert(bytes(string.concat("Safe ", vm.toString(GOV_SAFE), " is not v1.5.0")));
+        migrate.begin();
+    }
+
+    function test_Begin_RejectsTimelockWithDelay() public {
+        migrate.deployTimelock();
+        vm.prank(GOV_TIMELOCK);
+        TimelockController(payable(GOV_TIMELOCK)).updateDelay(1);
+
+        vm.expectRevert(bytes("GOV_TIMELOCK delay is not 0: accept needs schedule and execute in one Safe transaction"));
+        migrate.begin();
+    }
+
+    function test_Begin_RejectsTreasuryThatCanMint() public {
+        migrate.deployTimelock();
+        CrossChainToken token = CrossChainToken(TOKEN);
+        bytes32 minterRole = token.MINTER_ROLE();
+        vm.prank(TREASURY_SAFE);
+        token.grantRole(minterRole, TREASURY_SAFE);
+
+        vm.expectRevert(bytes("begin: TREASURY_SAFE holds MINTER_ROLE or BURNER_ROLE"));
+        migrate.begin();
+    }
+
+    function test_Begin_RejectsTokenDeployerWithBurnMintAdmin() public {
+        migrate.deployTimelock();
+        CrossChainToken token = CrossChainToken(TOKEN);
+        bytes32 burnMintAdminRole = token.BURN_MINT_ADMIN_ROLE();
+        vm.prank(TREASURY_SAFE);
+        token.grantRole(burnMintAdminRole, TOKEN_DEPLOYER);
+
+        vm.expectRevert(bytes("begin: TOKEN_DEPLOYER holds BURN_MINT_ADMIN"));
+        migrate.begin();
+    }
+
+    function test_Accept_RejectsMinterGrantedToTreasuryAfterBegin() public {
+        migrate.deployTimelock();
+        migrate.execBegin();
+        CrossChainToken token = CrossChainToken(TOKEN);
+        bytes32 minterRole = token.MINTER_ROLE();
+        vm.prank(TREASURY_SAFE);
+        token.grantRole(minterRole, TREASURY_SAFE);
+
+        vm.expectRevert(bytes("final: TREASURY_SAFE holds MINTER_ROLE or BURNER_ROLE"));
+        migrate.accept();
+    }
+
+    function test_Accept_LeavesForkStateUnchanged() public {
+        migrate.deployTimelock();
+        migrate.execBegin();
+        uint256 govNonce = ISafe(GOV_SAFE).nonce();
+
+        migrate.accept();
+
+        assertEq(ISafe(GOV_SAFE).nonce(), govNonce);
+        assertEq(CrossChainToken(TOKEN).defaultAdmin(), TREASURY_SAFE);
+    }
+
+    function test_Deploy_OutsideBroadcastReverts() public {
+        vm.expectRevert(bytes("Timelocks: deployed address != prediction (outside a broadcast, use _deployOnFork)"));
+        this.deployOutsideBroadcast();
+    }
+
     function test_Accept_BuildsInSameBlockAsBegin() public {
         migrate.deployTimelock();
         migrate.execBegin();
@@ -200,7 +266,7 @@ contract MigrateTokenAdminForkTest is Test {
         migrate.execAccept();
     }
 
-    function test_Accept_NobodyButGovSafeCanExecute() public {
+    function test_Accept_NobodyButGovSafeCanScheduleOrExecute() public {
         migrate.deployTimelock();
         migrate.execBegin();
         vm.roll(block.number + 1);
@@ -218,6 +284,15 @@ contract MigrateTokenAdminForkTest is Test {
             abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, attacker, proposerRole)
         );
         tl.scheduleBatch(targets, new uint256[](1), payloads, bytes32(0), bytes32(0), 0);
+
+        vm.prank(GOV_SAFE);
+        tl.scheduleBatch(targets, new uint256[](1), payloads, bytes32(0), bytes32(0), 0);
+        bytes32 executorRole = tl.EXECUTOR_ROLE();
+        vm.prank(attacker);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, attacker, executorRole)
+        );
+        tl.executeBatch(targets, new uint256[](1), payloads, bytes32(0), bytes32(0));
     }
 
     function test_Accept_CannotBeReplayed() public {
@@ -232,6 +307,10 @@ contract MigrateTokenAdminForkTest is Test {
             bytes(string.concat("Timelocks: operation ", vm.toString(operationId), " already exists; use a new salt"))
         );
         migrate.wrapAccept();
+    }
+
+    function deployOutsideBroadcast() external {
+        Timelocks._deploy(GOV_SAFE, 0, bytes32(0));
     }
 
     function requireConfigured(address timelock, address safe) external view {

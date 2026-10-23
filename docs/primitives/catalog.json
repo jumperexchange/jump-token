@@ -825,6 +825,7 @@
         "GOV_TIMELOCK",
         "GOV_TIMELOCK_SALT",
         "TOKEN",
+        "TOKEN_DEPLOYER",
         "TREASURY_SAFE",
         "TREASURY_SAFE_NONCE"
       ]

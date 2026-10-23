@@ -22,8 +22,10 @@ import {Timelocks} from "../../src/governance/Timelocks.sol";
 ///
 ///         Nothing here broadcasts. `begin` and `accept` check the live state, print the exact Safe
 ///         transaction with its hashes for the signers to compare against their device, and write a
-///         Transaction Builder batch. Both require GOV_TIMELOCK deployed on-chain and the Safes to be
-///         v1.5.0. `simulate` executes both Safe transactions on the fork through the real Safes (owner
+///         Transaction Builder batch. Both require GOV_TIMELOCK deployed on-chain with a 0 delay, and
+///         both Safes to be v1.5.0. Neither the Treasury Safe nor TOKEN_DEPLOYER may hold a mint or
+///         burn role. `accept` runs its batch on the fork and checks the end state before printing it.
+///         `simulate` executes both Safe transactions on the fork through the real Safes (owner
 ///         approvals pranked) and checks the end state; it deploys the timelock on the fork if needed.
 ///
 ///         `accept` can be built before `begin` lands: it then executes `begin` on the local fork first.
@@ -36,6 +38,7 @@ import {Timelocks} from "../../src/governance/Timelocks.sol";
 ///   TREASURY_SAFE        (required) current admin
 ///   GOV_SAFE             (required) the Governance Safe
 ///   GOV_TIMELOCK         (required) its CREATE2 timelock, deployed with 0 initial delay
+///   TOKEN_DEPLOYER       (required) the token deployer, which must hold no mint or burn role
 ///   GOV_TIMELOCK_SALT    (optional) the timelock's CREATE2 salt, default 0x0
 ///   TREASURY_SAFE_NONCE  (optional) build `begin` for a later Treasury Safe nonce than the current one
 ///   GOV_SAFE_NONCE       (optional) build `accept` for a later Governance Safe nonce than the current one
@@ -55,6 +58,7 @@ contract MigrateTokenAdmin is Script {
         address treasury;
         address govSafe;
         address govTimelock;
+        address tokenDeployer;
     }
 
     function begin() external returns (bytes32 safeTxHash) {
@@ -76,6 +80,7 @@ contract MigrateTokenAdmin is Script {
         _ensureBegun(p);
         _checkBeforeAccept(p);
         (CctActions.Call[] memory wrapped,) = Timelocks._wrapZeroDelay(p.govTimelock, _acceptCalls(p), ACCEPT_SALT);
+        _checkAcceptOutcome(p, wrapped);
         safeTxHash = _review(
             "jump-gov-accept",
             "accept the token admin transfer through the Governance timelock",
@@ -136,10 +141,21 @@ contract MigrateTokenAdmin is Script {
             "GOV_TIMELOCK is not deployed on this chain: run DeployTimelock first (simulate() deploys it on the fork)"
         );
         Timelocks._requireConfigured(p.govTimelock, p.govSafe, 0, vm.envOr("GOV_TIMELOCK_SALT", bytes32(0)));
+        require(
+            TimelockController(payable(p.govTimelock)).getMinDelay() == 0,
+            "GOV_TIMELOCK delay is not 0: accept needs schedule and execute in one Safe transaction"
+        );
     }
 
     function _checkBeforeBegin(Inputs memory p) internal view {
         require(p.treasury.code.length > 0 && p.govSafe.code.length > 0, "Safe without code on this chain");
+        _requireSafe150(ISafe(p.govSafe));
+        _requireCannotMintOrBurn(p.token, p.treasury, "begin: TREASURY_SAFE");
+        _requireCannotMintOrBurn(p.token, p.tokenDeployer, "begin: TOKEN_DEPLOYER");
+        require(
+            !p.token.hasRole(p.token.BURN_MINT_ADMIN_ROLE(), p.tokenDeployer),
+            "begin: TOKEN_DEPLOYER holds BURN_MINT_ADMIN"
+        );
         require(p.token.defaultAdmin() == p.treasury, "begin: TREASURY_SAFE is not the token admin");
         (address pending,) = p.token.pendingDefaultAdmin();
         require(pending == address(0), "begin: an admin transfer is already pending");
@@ -172,10 +188,26 @@ contract MigrateTokenAdmin is Script {
         require(t.hasRole(t.BURN_MINT_ADMIN_ROLE(), p.govTimelock), "final: timelock lacks BURN_MINT_ADMIN");
         require(!t.hasRole(t.BURN_MINT_ADMIN_ROLE(), p.treasury), "final: treasury kept BURN_MINT_ADMIN");
         require(!t.hasRole(t.DEFAULT_ADMIN_ROLE(), p.treasury), "final: treasury kept DEFAULT_ADMIN");
+        require(!t.hasRole(t.BURN_MINT_ADMIN_ROLE(), p.tokenDeployer), "final: TOKEN_DEPLOYER holds BURN_MINT_ADMIN");
+        _requireCannotMintOrBurn(t, p.treasury, "final: TREASURY_SAFE");
+        _requireCannotMintOrBurn(t, p.tokenDeployer, "final: TOKEN_DEPLOYER");
+    }
+
+    /// @dev Revoking BURN_MINT_ADMIN_ROLE does not take back MINTER_ROLE or BURNER_ROLE it granted.
+    function _requireCannotMintOrBurn(CrossChainToken t, address account, string memory who) internal view {
         require(
-            !t.hasRole(t.MINTER_ROLE(), p.treasury) && !t.hasRole(t.BURNER_ROLE(), p.treasury),
-            "final: treasury can mint/burn"
+            !t.hasRole(t.MINTER_ROLE(), account) && !t.hasRole(t.BURNER_ROLE(), account),
+            string.concat(who, " holds MINTER_ROLE or BURNER_ROLE")
         );
+    }
+
+    /// @dev Runs the accept batch on the fork, checks the end state, and restores the fork, so the
+    ///      batch is printed only when executing it leaves the Governance timelock as the only admin.
+    function _checkAcceptOutcome(Inputs memory p, CctActions.Call[] memory wrapped) internal {
+        uint256 snapshotId = vm.snapshotState();
+        _execOnFork(ISafe(p.govSafe), wrapped);
+        _checkFinal(p);
+        require(vm.revertToState(snapshotId), "accept: could not restore the fork after the dry run");
     }
 
     // ---------------------------------------------------------------- Safe transaction
@@ -218,15 +250,19 @@ contract MigrateTokenAdmin is Script {
         view
         returns (address to, uint256 value, bytes memory data, uint8 operation)
     {
-        require(
-            keccak256(bytes(safe.VERSION())) == keccak256("1.5.0"),
-            string.concat("Safe ", vm.toString(address(safe)), " is not v1.5.0")
-        );
+        _requireSafe150(safe);
         (to, value, data, operation) = SafeMode._encodeForSafe(calls);
         if (operation == 1) {
             require(MULTI_SEND_CALL_ONLY_150.code.length > 0, "MultiSendCallOnly 1.5.0 not deployed on this chain");
             to = MULTI_SEND_CALL_ONLY_150;
         }
+    }
+
+    function _requireSafe150(ISafe safe) internal view {
+        require(
+            keccak256(bytes(safe.VERSION())) == keccak256("1.5.0"),
+            string.concat("Safe ", vm.toString(address(safe)), " is not v1.5.0")
+        );
     }
 
     /// @dev Prints the exact Safe transaction and its hashes, cross-checked against the Safe itself,
@@ -257,6 +293,10 @@ contract MigrateTokenAdmin is Script {
         console.log(string.concat("  messageHash: ", vm.toString(SafeTxHash._structHash(t))));
         console.log(string.concat("  safeTxHash:  ", vm.toString(safeTxHash)));
         console.log("A signing device that shows any other safeTxHash is signing something else: stop.");
+        console.log(
+            "The Safe UI proposes at the next nonce after any queued transaction. If one is queued, rebuild with"
+        );
+        console.log("TREASURY_SAFE_NONCE (begin) or GOV_SAFE_NONCE (accept) set to the nonce the UI shows.");
         console.log(OutcomeLog._lineFor(action, false));
     }
 
@@ -346,5 +386,6 @@ contract MigrateTokenAdmin is Script {
         p.treasury = vm.envAddress("TREASURY_SAFE");
         p.govSafe = vm.envAddress("GOV_SAFE");
         p.govTimelock = vm.envAddress("GOV_TIMELOCK");
+        p.tokenDeployer = vm.envAddress("TOKEN_DEPLOYER");
     }
 }

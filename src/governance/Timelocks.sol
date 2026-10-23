@@ -39,6 +39,7 @@ library Timelocks {
         address[] memory roles = new address[](1);
         roles[0] = safe;
         timelock = address(new TimelockController{salt: salt}(initialDelay, roles, roles, address(0)));
+        _requirePredicted(timelock, safe, initialDelay, salt);
     }
 
     /// @notice Deploys the timelock by calling CREATE2_FACTORY directly, for local fork simulation where
@@ -49,14 +50,23 @@ library Timelocks {
         (bool ok, bytes memory ret) = CREATE2_FACTORY.call(abi.encodePacked(salt, _initCode(safe, initialDelay)));
         require(ok && ret.length == 20, "Timelocks: CREATE2 factory call failed");
         timelock = address(bytes20(ret));
+        _requirePredicted(timelock, safe, initialDelay, salt);
+    }
+
+    function _requirePredicted(address timelock, address safe, uint256 initialDelay, bytes32 salt) private pure {
+        require(
+            timelock == _predict(safe, initialDelay, salt),
+            "Timelocks: deployed address != prediction (outside a broadcast, use _deployOnFork)"
+        );
     }
 
     /// @notice Reverts unless `timelock` is the deployed CREATE2 timelock of (`safe`, `initialDelay`,
     ///         `salt`) and the Safe still holds every operating role.
     /// @dev The address commits to the init code, constructor arguments included, so code at the
     ///      predicted address is our timelock no matter who sent the deploy. A front-run deploy is the
-    ///      same contract. Roles can only change through an operation the Safe scheduled, which the role
-    ///      checks catch.
+    ///      same contract. Roles can only change through an operation the Safe scheduled. These checks
+    ///      catch the Safe losing a role and an open executor, but not an extra proposer, canceller or
+    ///      executor: OZ AccessControl roles are not enumerable.
     function _requireConfigured(address timelock, address safe, uint256 initialDelay, bytes32 salt) internal view {
         require(
             timelock == _predict(safe, initialDelay, salt),
