@@ -18,6 +18,8 @@ interface ISafe {
         address payable paymentReceiver
     ) external;
 
+    function VERSION() external view returns (string memory);
+
     function nonce() external view returns (uint256);
 
     function domainSeparator() external view returns (bytes32);
@@ -40,6 +42,8 @@ interface ISafe {
         address refundReceiver,
         uint256 _nonce
     ) external view returns (bytes32);
+
+    function approveHash(bytes32 hashToApprove) external;
 
     function execTransaction(
         address to,

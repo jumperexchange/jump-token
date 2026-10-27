@@ -2,7 +2,7 @@
   "generatedBy": "script/docs/gen-primitives.mjs",
   "note": "Generated from the script/ tree and the Makefile. Do not edit by hand; run `npm run docs:catalog`.",
   "counts": {
-    "primitives": 69,
+    "primitives": 71,
     "makeTargets": 31
   },
   "primitives": [
@@ -773,6 +773,25 @@
       ]
     },
     {
+      "name": "DeployTimelock",
+      "script": "script/governance/DeployTimelock.s.sol",
+      "group": "governance",
+      "description": "Deploys a Safe-controlled OZ `TimelockController` through the deterministic CREATE2 factory: the Safe is the only proposer, canceller and executor, and the timelock has no external admin.",
+      "modes": [
+        "eoa"
+      ],
+      "read_only": false,
+      "writes_onchain": true,
+      "destructive": false,
+      "inputs": [
+        "TIMELOCK_DELAY",
+        "TIMELOCK_EXPECTED",
+        "TIMELOCK_SAFE",
+        "TIMELOCK_SALT",
+        "TOKEN_DEPLOYER"
+      ]
+    },
+    {
       "name": "ExecuteBatch",
       "script": "script/governance/ExecuteBatch.s.sol",
       "group": "governance",
@@ -787,6 +806,28 @@
         "BATCH_FILES",
         "BATCH_NAME",
         "SAFE_ADDRESS"
+      ]
+    },
+    {
+      "name": "MigrateTokenAdmin",
+      "script": "script/governance/MigrateTokenAdmin.s.sol",
+      "group": "governance",
+      "description": "Moves a CrossChainToken's admin authority from the Treasury Safe to the Governance Safe's timelock (0 delay) in two Safe transactions: 1. `begin` - Treasury Safe: beginDefaultAdminTransfer(govTimelock), grantRole(BURN_MINT_ADMIN_ROLE, govTimelock), setCCIPAdmin(govTimelock) 2. `accept` - Governance Safe, through the timelock (scheduleBatch + executeBatch in one Safe transaction): acceptDefaultAdminTransfer(), revokeRole(BURN_MINT_ADMIN_ROLE, treasury) Nothing here broadcasts. `begin` and `accept` check the live state, print the exact Safe transaction with its hashes for the signers to compare against their device, and write a Transaction Builder batch.",
+      "modes": [
+        "read"
+      ],
+      "read_only": true,
+      "writes_onchain": false,
+      "destructive": false,
+      "inputs": [
+        "GOV_SAFE",
+        "GOV_SAFE_NONCE",
+        "GOV_TIMELOCK",
+        "GOV_TIMELOCK_SALT",
+        "TOKEN",
+        "TOKEN_DEPLOYER",
+        "TREASURY_SAFE",
+        "TREASURY_SAFE_NONCE"
       ]
     },
     {
