@@ -1,0 +1,25 @@
+{
+  "ccip": {
+    "feeQuoter": "0x6CC42281f209C3E24D5316B3b9Ee981B943e708A",
+    "feeTokens": [
+      "0x404460C6A5EdE2D891e8297795264fDe62ADBB75",
+      "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"
+    ],
+    "link": "0x404460C6A5EdE2D891e8297795264fDe62ADBB75",
+    "registryModuleOwnerCustom": "0x47Db76c9c97F4bcFd54D8872FDb848Cab696092d",
+    "rmnProxy": "0x9e09697842194f77d315E0907F1Bda77922e8f84",
+    "router": "0x34B03Cb9086d7D758AC55af71584F81A598759FE",
+    "tokenAdminRegistry": "0x736Fd8660c443547a85e4Eaf70A49C1b7Bb008fc",
+    "tokenPoolFactory": "0xa0c6066147a30348102A582D8D2513fEdB8B0a91"
+  },
+  "chainFamily": "evm",
+  "chainId": "56",
+  "chainNameIdentifier": "BINANCE_SMART_CHAIN_MAINNET",
+  "chainSelector": "11344663589394136015",
+  "displayName": "BNB Chain Mainnet",
+  "environment": "mainnet",
+  "explorerUrl": "https://bscscan.com",
+  "name": "binance_smart_chain-mainnet",
+  "nativeCurrencySymbol": "BNB",
+  "rpcEnv": "BINANCE_SMART_CHAIN_MAINNET_RPC_URL"
+}
