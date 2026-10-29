@@ -3,6 +3,7 @@ pragma solidity 0.8.24;
 
 import {BurnMintTokenPool} from "@chainlink/contracts-ccip/contracts/pools/BurnMintTokenPool.sol";
 import {CrossChainToken} from "@chainlink/contracts-ccip/contracts/tokens/CrossChainToken.sol";
+import {DeployBurnMintTokenPool} from "../../script/deploy/DeployBurnMintTokenPool.s.sol";
 import {BaseForkTest} from "../BaseForkTest.t.sol";
 
 /// @notice Fork tests for script/deploy/DeployBurnMintTokenPool.s.sol: the pool must be wired
@@ -34,5 +35,23 @@ contract DeployBurnMintTokenPoolForkTest is BaseForkTest {
     function test_DeployBurnMintTokenPool_HasMintAndBurnRoles() public view {
         assertTrue(token.hasRole(token.MINTER_ROLE(), address(pool)), "pool missing MINTER_ROLE");
         assertTrue(token.hasRole(token.BURNER_ROLE(), address(pool)), "pool missing BURNER_ROLE");
+    }
+
+    /// @dev A deployer that cannot grant (the token's burn-mint admin is a Safe or timelock) still gets
+    ///      its pool, and the grant is not sent: a reverting call under broadcast fails the whole run.
+    function test_DeployBurnMintTokenPool_DeployerWithoutBurnMintAdmin_DeploysWithoutGrant() public {
+        address broadcaster = _scriptBroadcaster();
+        bytes32 burnMintAdmin = token.BURN_MINT_ADMIN_ROLE();
+        vm.prank(broadcaster);
+        token.renounceRole(burnMintAdmin, broadcaster);
+
+        uint256 nonceBefore = vm.getNonce(broadcaster);
+        new DeployBurnMintTokenPool().run();
+        address secondPool = vm.computeCreateAddress(broadcaster, nonceBefore);
+
+        assertGt(secondPool.code.length, 0, "pool not deployed");
+        assertEq(vm.getNonce(broadcaster), nonceBefore + 1, "a grant transaction was sent");
+        assertFalse(token.hasRole(token.MINTER_ROLE(), secondPool), "pool got MINTER_ROLE");
+        assertFalse(token.hasRole(token.BURNER_ROLE(), secondPool), "pool got BURNER_ROLE");
     }
 }
