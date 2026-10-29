@@ -2,7 +2,7 @@
   "generatedBy": "script/docs/gen-primitives.mjs",
   "note": "Generated from the script/ tree and the Makefile. Do not edit by hand; run `npm run docs:catalog`.",
   "counts": {
-    "primitives": 71,
+    "primitives": 72,
     "makeTargets": 31
   },
   "primitives": [
@@ -753,6 +753,31 @@
         "TOKEN_PRE_MINT",
         "TOKEN_PRE_MINT_RECIPIENT",
         "TOKEN_SYMBOL"
+      ]
+    },
+    {
+      "name": "ActivateCcip",
+      "script": "script/governance/ActivateCcip.s.sol",
+      "group": "governance",
+      "description": "Puts a token's deployed and configured BurnMint pool into service under the governance timelocks (0 delay), in two Safe transactions per chain: `gov` - Governance Safe, through its timelock: grantMintAndBurnRoles(pool), registerAdminViaGetCCIPAdmin(token), acceptAdminRole(token), setPool(token, pool) `admin` - Admin Safe, through its timelock: pool.acceptOwnership() Before either, the pool deployer configures the pool's lanes and rate limits, sets rateLimitAdmin to the Admin Safe and calls transferOwnership(ADMIN_TIMELOCK).",
+      "modes": [
+        "read"
+      ],
+      "read_only": true,
+      "writes_onchain": false,
+      "destructive": false,
+      "inputs": [
+        "ADMIN_SAFE",
+        "ADMIN_SAFE_NONCE",
+        "ADMIN_TIMELOCK",
+        "ADMIN_TIMELOCK_SALT",
+        "GOV_SAFE",
+        "GOV_SAFE_NONCE",
+        "GOV_TIMELOCK",
+        "GOV_TIMELOCK_SALT",
+        "TOKEN",
+        "TOKEN_DEPLOYER",
+        "TOKEN_POOL"
       ]
     },
     {

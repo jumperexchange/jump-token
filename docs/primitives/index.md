@@ -67,6 +67,7 @@ at [`catalog.json`](catalog.json). These pages are generated from the scripts an
 
 ## governance
 
+- [ActivateCcip](governance/ActivateCcip.md) - Puts a token's deployed and configured BurnMint pool into service under the governance timelocks (0 delay), in two Safe transactions per chain: `gov` - Governance Safe, through its timelock: grantMintAndBurnRoles(pool), registerAdminViaGetCCIPAdmin(token), acceptAdminRole(token), setPool(token, pool) `admin` - Admin Safe, through its timelock: pool.acceptOwnership() Before either, the pool deployer configures the pool's lanes and rate limits, sets rateLimitAdmin to the Admin Safe and calls transferOwnership(ADMIN_TIMELOCK). _(read-only)_
 - [DeploySafe](governance/DeploySafe.md) - Deploys a Safe from the canonical Safe v1.4.1 stack: `SafeProxyFactory.createProxyWithNonce(SafeL2, setup(...), saltNonce)`. _(write)_
 - [DeployTimelock](governance/DeployTimelock.md) - Deploys a Safe-controlled OZ `TimelockController` through the deterministic CREATE2 factory: the Safe is the only proposer, canceller and executor, and the timelock has no external admin. _(write)_
 - [ExecuteBatch](governance/ExecuteBatch.md) - Composes several independently emitted Safe batches into ONE Safe meta-transaction. _(read-only)_
