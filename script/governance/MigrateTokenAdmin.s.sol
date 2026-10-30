@@ -189,14 +189,6 @@ contract MigrateTokenAdmin is SafeTimelockScript {
         _requireCannotMintOrBurn(t, p.tokenDeployer, "final: TOKEN_DEPLOYER");
     }
 
-    /// @dev Revoking BURN_MINT_ADMIN_ROLE does not take back MINTER_ROLE or BURNER_ROLE it granted.
-    function _requireCannotMintOrBurn(CrossChainToken t, address account, string memory who) internal view {
-        require(
-            !t.hasRole(t.MINTER_ROLE(), account) && !t.hasRole(t.BURNER_ROLE(), account),
-            string.concat(who, " holds MINTER_ROLE or BURNER_ROLE")
-        );
-    }
-
     /// @dev Runs the accept batch on the fork, checks the end state, and restores the fork, so the
     ///      batch is printed only when executing it leaves the Governance timelock as the only admin.
     function _checkAcceptOutcome(Inputs memory p, CctActions.Call[] memory wrapped) internal {

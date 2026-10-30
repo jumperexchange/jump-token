@@ -9,29 +9,20 @@ import {IPoolV2} from "@chainlink/contracts-ccip/contracts/interfaces/IPoolV2.so
 import {RateLimiter} from "@chainlink/contracts-ccip/contracts/libraries/RateLimiter.sol";
 import {TimelockController} from "@openzeppelin/contracts@5.3.0/governance/TimelockController.sol";
 import {HelperConfig} from "../HelperConfig.s.sol";
+import {DeploymentRecorder} from "../utils/DeploymentRecorder.s.sol";
 import {CctActions} from "../../src/actions/CctActions.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
 import {Timelocks} from "../../src/governance/Timelocks.sol";
 import {SafeTimelockScript} from "./SafeTimelockScript.s.sol";
 
-/// @notice Puts a token's deployed and configured BurnMint pool into service under the governance
-///         timelocks (0 delay), in two Safe transactions per chain:
-///
-///         `gov`   - Governance Safe, through its timelock: grantMintAndBurnRoles(pool),
-///                   registerAdminViaGetCCIPAdmin(token), acceptAdminRole(token), setPool(token, pool)
-///         `admin` - Admin Safe, through its timelock: pool.acceptOwnership()
-///
-///         Before either, the pool deployer configures the pool's lanes and rate limits, sets
-///         rateLimitAdmin to the Admin Safe and calls transferOwnership(ADMIN_TIMELOCK). Both batches
-///         check that state, run on the fork, check the end state, and only then print the Safe
-///         transaction and write its Transaction Builder batch. The two are independent and may land
-///         in either order. Nothing here broadcasts. `simulate` executes both through the real Safes
-///         on the fork (owner approvals pranked) and checks the end state.
+/// @notice Puts a configured BurnMint pool into service in two Safe batches per chain: `admin` accepts
+///         pool ownership via the Admin timelock, then `gov` grants mint/burn and registers the pool via the
+///         Governance timelock. Read-only; each batch is dry-run and checked before it is printed.
 ///
 /// Environment Variables:
 ///   TOKEN                (required) the CrossChainToken; the Governance timelock is its admin and CCIP admin
-///   TOKEN_POOL           (required) its BurnMintTokenPool, owned by TOKEN_DEPLOYER
-///   TOKEN_DEPLOYER       (required) the pool's current owner
+///   TOKEN_POOL           (required) its BurnMintTokenPool
+///   TOKEN_DEPLOYER       (required) the pool deployer, which offers ownership to ADMIN_TIMELOCK
 ///   GOV_SAFE             (required) the Governance Safe
 ///   GOV_TIMELOCK         (required) its CREATE2 timelock, 0 delay
 ///   ADMIN_SAFE           (required) the Admin Safe, also the pool's rate-limit admin
@@ -47,7 +38,6 @@ import {SafeTimelockScript} from "./SafeTimelockScript.s.sol";
 contract ActivateCcip is SafeTimelockScript {
     bytes32 internal constant GOV_SALT = keccak256("JUMP CCIP activation: Governance timelock");
     bytes32 internal constant ADMIN_SALT = keccak256("JUMP CCIP activation: Admin timelock");
-    string internal constant POOL_TYPE_AND_VERSION = "BurnMintTokenPool 2.0.0";
 
     struct Inputs {
         CrossChainToken token;
@@ -68,7 +58,7 @@ contract ActivateCcip is SafeTimelockScript {
         _checkTimelocks(p);
         _checkPool(p);
         _checkBeforeGov(p);
-        (CctActions.Call[] memory wrapped,) = Timelocks._wrapZeroDelay(p.govTimelock, _govCalls(p), GOV_SALT);
+        (CctActions.Call[] memory wrapped,) = _govWrapped(p);
 
         uint256 snapshotId = vm.snapshotState();
         _execOnFork(ISafe(p.govSafe), wrapped);
@@ -90,8 +80,8 @@ contract ActivateCcip is SafeTimelockScript {
         _checkTimelocks(p);
         _checkPool(p);
         require(p.pool.owner() == p.tokenDeployer, "admin: TOKEN_DEPLOYER is not the pool owner");
-        (CctActions.Call[] memory wrapped,) =
-            Timelocks._wrapZeroDelay(p.adminTimelock, CctActions._acceptOwnership(address(p.pool)), ADMIN_SALT);
+        require(_pendingOwner(p.pool) == p.adminTimelock, "admin: pool ownership is not offered to ADMIN_TIMELOCK");
+        (CctActions.Call[] memory wrapped,) = _adminWrapped(p);
 
         uint256 snapshotId = vm.snapshotState();
         _execOnFork(ISafe(p.adminSafe), wrapped);
@@ -113,17 +103,15 @@ contract ActivateCcip is SafeTimelockScript {
         uint256 supply = p.token.totalSupply();
         _checkTimelocks(p);
         _checkPool(p);
-        _checkBeforeGov(p);
 
-        (CctActions.Call[] memory govWrapped, bytes32 govOp) =
-            Timelocks._wrapZeroDelay(p.govTimelock, _govCalls(p), GOV_SALT);
-        _execOnFork(ISafe(p.govSafe), govWrapped);
-        (CctActions.Call[] memory adminWrapped, bytes32 adminOp) =
-            Timelocks._wrapZeroDelay(p.adminTimelock, CctActions._acceptOwnership(address(p.pool)), ADMIN_SALT);
+        (CctActions.Call[] memory adminWrapped, bytes32 adminOp) = _adminWrapped(p);
         _execOnFork(ISafe(p.adminSafe), adminWrapped);
+        _checkAfterAdmin(p);
+        _checkBeforeGov(p);
+        (CctActions.Call[] memory govWrapped, bytes32 govOp) = _govWrapped(p);
+        _execOnFork(ISafe(p.govSafe), govWrapped);
 
         _checkAfterGov(p);
-        _checkAfterAdmin(p);
         _checkPool(p);
         require(TimelockController(payable(p.govTimelock)).isOperationDone(govOp), "simulate: gov operation not done");
         require(
@@ -134,6 +122,15 @@ contract ActivateCcip is SafeTimelockScript {
     }
 
     // ---------------------------------------------------------------- calls
+
+    function _adminWrapped(Inputs memory p) internal view returns (CctActions.Call[] memory wrapped, bytes32 op) {
+        (wrapped, op) =
+            Timelocks._wrapZeroDelay(p.adminTimelock, CctActions._acceptOwnership(address(p.pool)), ADMIN_SALT);
+    }
+
+    function _govWrapped(Inputs memory p) internal view returns (CctActions.Call[] memory wrapped, bytes32 op) {
+        (wrapped, op) = Timelocks._wrapZeroDelay(p.govTimelock, _govCalls(p), GOV_SALT);
+    }
 
     function _govCalls(Inputs memory p) internal pure returns (CctActions.Call[] memory calls) {
         calls = new CctActions.Call[](1);
@@ -160,9 +157,10 @@ contract ActivateCcip is SafeTimelockScript {
     ///      and the Admin Safe as rate-limit admin.
     function _checkPool(Inputs memory p) internal view {
         BurnMintTokenPool pool = p.pool;
+        string memory typeAndVersion = string.concat("BurnMintTokenPool ", DeploymentRecorder.POOL_VERSION);
         require(
-            keccak256(bytes(pool.typeAndVersion())) == keccak256(bytes(POOL_TYPE_AND_VERSION)),
-            string.concat("pool: typeAndVersion is not ", POOL_TYPE_AND_VERSION)
+            keccak256(bytes(pool.typeAndVersion())) == keccak256(bytes(typeAndVersion)),
+            string.concat("pool: typeAndVersion is not ", typeAndVersion)
         );
         require(address(pool.getToken()) == address(p.token), "pool: not the pool of TOKEN");
         require(pool.getTokenDecimals() == p.token.decimals(), "pool: decimals differ from the token");
@@ -187,7 +185,8 @@ contract ActivateCcip is SafeTimelockScript {
             keccak256(p.pool.getRemoteToken(remote)) == keccak256(abi.encode(address(p.token))),
             string.concat(lane, " remote token is not TOKEN's address")
         );
-        require(p.pool.getRemotePools(remote).length == 1, string.concat(lane, " needs exactly one remote pool"));
+        bytes[] memory remotePools = p.pool.getRemotePools(remote);
+        require(remotePools.length == 1, string.concat(lane, " needs exactly one remote pool"));
         (RateLimiter.TokenBucket memory outbound, RateLimiter.TokenBucket memory inbound) =
             p.pool.getCurrentRateLimiterState(remote, false);
         require(_limited(outbound), string.concat(lane, " outbound rate limit is off"));
@@ -199,7 +198,7 @@ contract ActivateCcip is SafeTimelockScript {
             string.concat(
                 lane,
                 ": remote pool ",
-                vm.toString(p.pool.getRemotePools(remote)[0]),
+                vm.toString(remotePools[0]),
                 ", outbound ",
                 vm.toString(outbound.capacity),
                 " @ ",
@@ -217,9 +216,15 @@ contract ActivateCcip is SafeTimelockScript {
         return b.isEnabled && b.capacity > 0 && b.rate > 0;
     }
 
+    /// @dev The pool gets mint rights only once the Admin timelock owns it, so no single key ever
+    ///      controls a pool that can mint.
     function _checkBeforeGov(Inputs memory p) internal view {
+        require(p.pool.owner() == p.adminTimelock, "gov: ADMIN_TIMELOCK does not own the pool yet; land admin first");
+        require(_pendingOwner(p.pool) == address(0), "gov: a pool ownership transfer is pending");
         CrossChainToken t = p.token;
         require(t.defaultAdmin() == p.govTimelock, "gov: GOV_TIMELOCK is not the token admin");
+        (address pendingAdmin, uint48 schedule) = t.pendingDefaultAdmin();
+        require(pendingAdmin == address(0) && schedule == 0, "gov: a token admin transfer is pending");
         require(t.getCCIPAdmin() == p.govTimelock, "gov: GOV_TIMELOCK is not the CCIP admin");
         require(t.hasRole(t.BURN_MINT_ADMIN_ROLE(), p.govTimelock), "gov: GOV_TIMELOCK lacks BURN_MINT_ADMIN");
         require(
@@ -244,22 +249,25 @@ contract ActivateCcip is SafeTimelockScript {
             t.hasRole(t.MINTER_ROLE(), address(p.pool)) && t.hasRole(t.BURNER_ROLE(), address(p.pool)),
             "final: the pool cannot mint and burn"
         );
-        _requireCannotMintOrBurn(t, p.tokenDeployer, "TOKEN_DEPLOYER");
-        _requireCannotMintOrBurn(t, p.govSafe, "GOV_SAFE");
-        _requireCannotMintOrBurn(t, p.govTimelock, "GOV_TIMELOCK");
-        _requireCannotMintOrBurn(t, p.adminSafe, "ADMIN_SAFE");
-        _requireCannotMintOrBurn(t, p.adminTimelock, "ADMIN_TIMELOCK");
+        _requireCannotMintOrBurn(t, p.tokenDeployer, "final: TOKEN_DEPLOYER");
+        _requireCannotMintOrBurn(t, p.govSafe, "final: GOV_SAFE");
+        _requireCannotMintOrBurn(t, p.govTimelock, "final: GOV_TIMELOCK");
+        _requireCannotMintOrBurn(t, p.adminSafe, "final: ADMIN_SAFE");
+        _requireCannotMintOrBurn(t, p.adminTimelock, "final: ADMIN_TIMELOCK");
     }
 
     function _checkAfterAdmin(Inputs memory p) internal view {
         require(p.pool.owner() == p.adminTimelock, "final: pool owner is not ADMIN_TIMELOCK");
+        require(_pendingOwner(p.pool) == address(0), "final: a pool ownership transfer is pending");
     }
 
-    function _requireCannotMintOrBurn(CrossChainToken t, address account, string memory who) internal view {
+    /// @dev Ownable2Step has no pendingOwner getter: s_pendingOwner is slot 0, s_owner slot 1.
+    function _pendingOwner(BurnMintTokenPool pool) internal view returns (address) {
         require(
-            !t.hasRole(t.MINTER_ROLE(), account) && !t.hasRole(t.BURNER_ROLE(), account),
-            string.concat("final: ", who, " holds MINTER_ROLE or BURNER_ROLE")
+            address(uint160(uint256(vm.load(address(pool), bytes32(uint256(1)))))) == pool.owner(),
+            "pool: storage slot 1 is not owner(); the Ownable2Step layout changed"
         );
+        return address(uint160(uint256(vm.load(address(pool), bytes32(0)))));
     }
 
     function _inputs() internal virtual returns (Inputs memory p) {

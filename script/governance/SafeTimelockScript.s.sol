@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import {Script, console} from "forge-std/Script.sol";
+import {CrossChainToken} from "@chainlink/contracts-ccip/contracts/tokens/CrossChainToken.sol";
 import {CctActions} from "../../src/actions/CctActions.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
 import {OutcomeLog} from "../../src/base/OutcomeLog.sol";
@@ -137,6 +138,14 @@ abstract contract SafeTimelockScript is Script {
             "execTransaction returned false"
         );
         require(safe.nonce() == nonce + 1, "Safe nonce did not advance");
+    }
+
+    /// @dev Revoking BURN_MINT_ADMIN_ROLE does not take back MINTER_ROLE or BURNER_ROLE it granted.
+    function _requireCannotMintOrBurn(CrossChainToken t, address account, string memory who) internal view {
+        require(
+            !t.hasRole(t.MINTER_ROLE(), account) && !t.hasRole(t.BURNER_ROLE(), account),
+            string.concat(who, " holds MINTER_ROLE or BURNER_ROLE")
+        );
     }
 
     /// @dev The first `threshold` owners, ascending: the order `checkSignatures` requires.

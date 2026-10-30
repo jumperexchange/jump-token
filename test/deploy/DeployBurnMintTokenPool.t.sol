@@ -54,4 +54,11 @@ contract DeployBurnMintTokenPoolForkTest is BaseForkTest {
         assertFalse(token.hasRole(token.MINTER_ROLE(), secondPool), "pool got MINTER_ROLE");
         assertFalse(token.hasRole(token.BURNER_ROLE(), secondPool), "pool got BURNER_ROLE");
     }
+
+    function test_DeployBurnMintTokenPool_GrantThatGrantsNothing_IsNotSent() public {
+        vm.mockCall(address(token), abi.encodeWithSelector(CrossChainToken.grantMintAndBurnRoles.selector), "");
+
+        vm.expectCall(address(token), abi.encodeWithSelector(CrossChainToken.grantMintAndBurnRoles.selector), 1);
+        new DeployBurnMintTokenPool().run();
+    }
 }

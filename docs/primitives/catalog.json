@@ -759,7 +759,7 @@
       "name": "ActivateCcip",
       "script": "script/governance/ActivateCcip.s.sol",
       "group": "governance",
-      "description": "Puts a token's deployed and configured BurnMint pool into service under the governance timelocks (0 delay), in two Safe transactions per chain: `gov` - Governance Safe, through its timelock: grantMintAndBurnRoles(pool), registerAdminViaGetCCIPAdmin(token), acceptAdminRole(token), setPool(token, pool) `admin` - Admin Safe, through its timelock: pool.acceptOwnership() Before either, the pool deployer configures the pool's lanes and rate limits, sets rateLimitAdmin to the Admin Safe and calls transferOwnership(ADMIN_TIMELOCK).",
+      "description": "Puts a configured BurnMint pool into service in two Safe batches per chain: `admin` accepts pool ownership via the Admin timelock, then `gov` grants mint/burn and registers the pool via the Governance timelock.",
       "modes": [
         "read"
       ],

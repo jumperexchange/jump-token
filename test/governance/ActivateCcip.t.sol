@@ -11,6 +11,7 @@ import {
 } from "@chainlink/contracts-ccip/contracts/tokenAdminRegistry/RegistryModuleOwnerCustom.sol";
 import {IBurnMintERC20} from "@chainlink/contracts-ccip/contracts/interfaces/IBurnMintERC20.sol";
 import {RateLimiter} from "@chainlink/contracts-ccip/contracts/libraries/RateLimiter.sol";
+import {CctActions} from "../../src/actions/CctActions.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
 import {ActivateCcip} from "../../script/governance/ActivateCcip.s.sol";
 
@@ -42,6 +43,20 @@ contract ActivateHarness is ActivateCcip {
         p.adminSafe = ADMIN_SAFE;
         p.adminTimelock = ADMIN_TIMELOCK;
         _addChainConfig(p);
+    }
+
+    /// @dev Executes the `admin` batch through the real Admin Safe, as the signers would.
+    function landAdmin() external {
+        Inputs memory p = _inputs();
+        (CctActions.Call[] memory wrapped,) = _adminWrapped(p);
+        _execOnFork(ISafe(p.adminSafe), wrapped);
+    }
+
+    /// @dev Executes the `gov` batch through the real Governance Safe, as the signers would.
+    function landGov() external {
+        Inputs memory p = _inputs();
+        (CctActions.Call[] memory wrapped,) = _govWrapped(p);
+        _execOnFork(ISafe(p.govSafe), wrapped);
     }
 }
 
@@ -88,6 +103,7 @@ contract ActivateCcipForkTest is Test {
     }
 
     function test_Gov_LeavesForkStateUnchanged() public {
+        activate.landAdmin();
         uint256 nonce = ISafe(GOV_SAFE).nonce();
         activate.gov();
 
@@ -102,8 +118,37 @@ contract ActivateCcipForkTest is Test {
         assertEq(pool.owner(), TOKEN_DEPLOYER);
     }
 
-    function test_GovThenAdmin_EitherOrderWorks() public {
+    function test_AdminThenGov_BothLandThroughTheSafes() public {
         activate.admin();
+        activate.landAdmin();
+        activate.gov();
+        activate.landGov();
+
+        assertEq(pool.owner(), ADMIN_TIMELOCK);
+        assertEq(TokenAdminRegistry(TAR).getTokenConfig(TOKEN).tokenPool, address(pool));
+        CrossChainToken t = CrossChainToken(TOKEN);
+        assertTrue(t.hasRole(t.MINTER_ROLE(), address(pool)));
+        assertTrue(t.hasRole(t.BURNER_ROLE(), address(pool)));
+    }
+
+    function test_Gov_RefusesBeforeAdminLands() public {
+        vm.expectRevert(bytes("gov: ADMIN_TIMELOCK does not own the pool yet; land admin first"));
+        activate.gov();
+    }
+
+    function test_Gov_RefusesPendingPoolOwnershipTransfer() public {
+        activate.landAdmin();
+        vm.prank(ADMIN_TIMELOCK);
+        pool.transferOwnership(makeAddr("someoneElse"));
+        vm.expectRevert(bytes("gov: a pool ownership transfer is pending"));
+        activate.gov();
+    }
+
+    function test_Gov_RefusesPendingTokenAdminTransfer() public {
+        activate.landAdmin();
+        vm.prank(GOV_TIMELOCK);
+        CrossChainToken(TOKEN).beginDefaultAdminTransfer(makeAddr("someoneElse"));
+        vm.expectRevert(bytes("gov: a token admin transfer is pending"));
         activate.gov();
     }
 
@@ -119,6 +164,8 @@ contract ActivateCcipForkTest is Test {
         vm.prank(ADMIN_SAFE);
         pool.setRateLimitConfig(args);
 
+        activate.landAdmin();
+
         vm.expectRevert(bytes(string.concat("pool: lane ", vm.toString(BSC_SELECTOR), " inbound rate limit is off")));
         activate.gov();
     }
@@ -126,6 +173,7 @@ contract ActivateCcipForkTest is Test {
     function test_Gov_RejectsFeeAdmin() public {
         vm.prank(TOKEN_DEPLOYER);
         pool.setDynamicConfig(ROUTER, ADMIN_SAFE, ADMIN_SAFE);
+        activate.landAdmin();
         vm.expectRevert(bytes("pool: feeAdmin is set"));
         activate.gov();
     }
@@ -133,6 +181,7 @@ contract ActivateCcipForkTest is Test {
     function test_Gov_RejectsRateLimitAdminOtherThanAdminSafe() public {
         vm.prank(TOKEN_DEPLOYER);
         pool.setDynamicConfig(ROUTER, TOKEN_DEPLOYER, address(0));
+        activate.landAdmin();
         vm.expectRevert(bytes("pool: rateLimitAdmin is not ADMIN_SAFE"));
         activate.gov();
     }
@@ -140,6 +189,7 @@ contract ActivateCcipForkTest is Test {
     function test_Gov_RejectsFasterThanFinality() public {
         vm.prank(TOKEN_DEPLOYER);
         pool.setAllowedFinalityConfig(bytes4(uint32(10)));
+        activate.landAdmin();
         vm.expectRevert(bytes("pool: faster-than-finality is allowed"));
         activate.gov();
     }
@@ -150,6 +200,7 @@ contract ActivateCcipForkTest is Test {
         removes[1] = BSC_SELECTOR;
         vm.prank(TOKEN_DEPLOYER);
         pool.applyChainUpdates(removes, new TokenPool.ChainUpdate[](0));
+        activate.landAdmin();
         vm.expectRevert(bytes("pool: no lanes configured"));
         activate.gov();
     }
@@ -166,6 +217,8 @@ contract ActivateCcipForkTest is Test {
         vm.prank(GOV_TIMELOCK);
         RegistryModuleOwnerCustom(module).registerAdminViaGetCCIPAdmin(TOKEN);
 
+        activate.landAdmin();
+
         vm.expectRevert(bytes("gov: TOKEN is already in the TokenAdminRegistry"));
         activate.gov();
     }
@@ -173,7 +226,7 @@ contract ActivateCcipForkTest is Test {
     function test_Admin_RefusesWhenOwnershipWasNotOffered() public {
         vm.prank(TOKEN_DEPLOYER);
         pool.transferOwnership(makeAddr("someoneElse"));
-        vm.expectRevert();
+        vm.expectRevert(bytes("admin: pool ownership is not offered to ADMIN_TIMELOCK"));
         activate.admin();
     }
 

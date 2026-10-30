@@ -148,10 +148,17 @@ contract DeployBurnMintTokenPool is Script {
         uint256 snapshotId = vm.snapshotState();
         vm.prank(deployer);
         try CrossChainToken(token).grantMintAndBurnRoles(pool) {
-            ok = true;
+            ok = _holdsRole(token, keccak256("MINTER_ROLE"), pool) && _holdsRole(token, keccak256("BURNER_ROLE"), pool);
         } catch {
             ok = false;
         }
         require(vm.revertToState(snapshotId), "could not restore the fork after probing the role grant");
+    }
+
+    /// @dev Low-level, so a token without hasRole() reads as "no role" instead of failing the decode.
+    function _holdsRole(address token, bytes32 role, address account) private view returns (bool) {
+        (bool ok, bytes memory ret) =
+            token.staticcall(abi.encodeWithSignature("hasRole(bytes32,address)", role, account));
+        return ok && ret.length == 32 && uint256(bytes32(ret)) == 1;
     }
 }
