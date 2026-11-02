@@ -10,14 +10,22 @@ import {RateLimiter} from "@chainlink/contracts-ccip/contracts/libraries/RateLim
 import {TimelockController} from "@openzeppelin/contracts@5.3.0/governance/TimelockController.sol";
 import {HelperConfig} from "../HelperConfig.s.sol";
 import {DeploymentRecorder} from "../utils/DeploymentRecorder.s.sol";
+import {LanePolicySource} from "../utils/LanePolicySource.s.sol";
 import {CctActions} from "../../src/actions/CctActions.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
 import {Timelocks} from "../../src/governance/Timelocks.sol";
+import {RegistryWriter} from "../../src/utils/RegistryWriter.sol";
 import {SafeTimelockScript} from "./SafeTimelockScript.s.sol";
 
 /// @notice Puts a configured BurnMint pool into service in two Safe batches per chain: `admin` accepts
 ///         pool ownership via the Admin timelock, then `gov` grants mint/burn and registers the pool via the
 ///         Governance timelock. Read-only; each batch is dry-run and checked before it is printed.
+///
+/// The pool's lanes must match this chain's `project/<chain>.json` `lanes{}` exactly: the same remote
+/// selectors, each lane's single remote pool equal to that remote's `addresses.active.tokenPool`, and
+/// outbound/inbound buckets equal to the declared ones.
+///
+/// `simulate()` replays `admin`, so it reverts once `admin` has landed on the chain.
 ///
 /// Environment Variables:
 ///   TOKEN                (required) the CrossChainToken; the Governance timelock is its admin and CCIP admin
@@ -35,9 +43,20 @@ import {SafeTimelockScript} from "./SafeTimelockScript.s.sol";
 ///   forge script script/governance/ActivateCcip.s.sol --sig "simulate()" --rpc-url <url>
 ///   forge script script/governance/ActivateCcip.s.sol --sig "gov()" --rpc-url <url>
 ///   forge script script/governance/ActivateCcip.s.sol --sig "admin()" --rpc-url <url>
-contract ActivateCcip is SafeTimelockScript {
+contract ActivateCcip is SafeTimelockScript, LanePolicySource {
     bytes32 internal constant GOV_SALT = keccak256("JUMP CCIP activation: Governance timelock");
     bytes32 internal constant ADMIN_SALT = keccak256("JUMP CCIP activation: Admin timelock");
+    uint256 internal constant MIN_SAFE_THRESHOLD = 2;
+
+    struct ExpectedLane {
+        string name;
+        uint64 selector;
+        address remotePool;
+        uint256 outboundCapacity;
+        uint256 outboundRate;
+        uint256 inboundCapacity;
+        uint256 inboundRate;
+    }
 
     struct Inputs {
         CrossChainToken token;
@@ -148,13 +167,15 @@ contract ActivateCcip is SafeTimelockScript {
     // ---------------------------------------------------------------- state checks
 
     function _checkTimelocks(Inputs memory p) internal view {
+        require(p.govSafe != p.adminSafe, "safes: GOV_SAFE and ADMIN_SAFE are the same Safe");
+        require(ISafe(p.govSafe).getThreshold() >= MIN_SAFE_THRESHOLD, "safes: GOV_SAFE threshold is below 2");
+        require(ISafe(p.adminSafe).getThreshold() >= MIN_SAFE_THRESHOLD, "safes: ADMIN_SAFE threshold is below 2");
         Timelocks._requireConfigured(p.govTimelock, p.govSafe, 0, vm.envOr("GOV_TIMELOCK_SALT", bytes32(0)));
         Timelocks._requireConfigured(p.adminTimelock, p.adminSafe, 0, vm.envOr("ADMIN_TIMELOCK_SALT", bytes32(0)));
     }
 
-    /// @dev The pool as the deployer must leave it: wired to this chain's CCIP contracts, every lane
-    ///      rate-limited both ways for the same token address, no fee, no hooks, no faster-than-finality,
-    ///      and the Admin Safe as rate-limit admin.
+    /// @dev The pool as the deployer must leave it: wired to this chain's CCIP contracts, exactly the
+    ///      declared lanes, no fee, no hooks, no faster-than-finality, and the Admin Safe as rate-limit admin.
     function _checkPool(Inputs memory p) internal view {
         BurnMintTokenPool pool = p.pool;
         string memory typeAndVersion = string.concat("BurnMintTokenPool ", DeploymentRecorder.POOL_VERSION);
@@ -172,33 +193,54 @@ contract ActivateCcip is SafeTimelockScript {
         require(address(pool.getAdvancedPoolHooks()) == address(0), "pool: advanced pool hooks are set");
         require(pool.getAllowedFinalityConfig() == bytes4(0), "pool: faster-than-finality is allowed");
 
+        ExpectedLane[] memory expected = _expectedLanes();
+        require(expected.length > 0, "pool: no lanes declared in lanes{}");
         uint64[] memory remotes = pool.getSupportedChains();
-        require(remotes.length > 0, "pool: no lanes configured");
         for (uint256 i = 0; i < remotes.length; i++) {
-            _checkLane(p, remotes[i]);
+            require(
+                _isDeclared(expected, remotes[i]),
+                string.concat("pool: lane ", vm.toString(remotes[i]), " is not declared in lanes{}")
+            );
+        }
+        for (uint256 i = 0; i < expected.length; i++) {
+            _checkLane(p, expected[i]);
         }
     }
 
-    function _checkLane(Inputs memory p, uint64 remote) internal view {
-        string memory lane = string.concat("pool: lane ", vm.toString(remote));
+    function _isDeclared(ExpectedLane[] memory expected, uint64 selector) private pure returns (bool) {
+        for (uint256 i = 0; i < expected.length; i++) {
+            if (expected[i].selector == selector) return true;
+        }
+        return false;
+    }
+
+    function _checkLane(Inputs memory p, ExpectedLane memory e) internal view {
+        string memory lane = string.concat("pool: lane ", e.name, " (", vm.toString(e.selector), ")");
+        require(p.pool.isSupportedChain(e.selector), string.concat(lane, " is declared but not configured"));
         require(
-            keccak256(p.pool.getRemoteToken(remote)) == keccak256(abi.encode(address(p.token))),
+            keccak256(p.pool.getRemoteToken(e.selector)) == keccak256(abi.encode(address(p.token))),
             string.concat(lane, " remote token is not TOKEN's address")
         );
-        bytes[] memory remotePools = p.pool.getRemotePools(remote);
-        require(remotePools.length == 1, string.concat(lane, " needs exactly one remote pool"));
+        bytes[] memory remotePools = p.pool.getRemotePools(e.selector);
+        require(
+            remotePools.length == 1 && keccak256(remotePools[0]) == keccak256(abi.encode(e.remotePool)),
+            string.concat(lane, " remote pool is not ", vm.toString(e.remotePool))
+        );
         (RateLimiter.TokenBucket memory outbound, RateLimiter.TokenBucket memory inbound) =
-            p.pool.getCurrentRateLimiterState(remote, false);
-        require(_limited(outbound), string.concat(lane, " outbound rate limit is off"));
-        require(_limited(inbound), string.concat(lane, " inbound rate limit is off"));
+            p.pool.getCurrentRateLimiterState(e.selector, false);
+        _requireBucket(outbound, e.outboundCapacity, e.outboundRate, string.concat(lane, " outbound"));
+        _requireBucket(inbound, e.inboundCapacity, e.inboundRate, string.concat(lane, " inbound"));
+        (RateLimiter.TokenBucket memory fastOut, RateLimiter.TokenBucket memory fastIn) =
+            p.pool.getCurrentRateLimiterState(e.selector, true);
+        require(!fastOut.isEnabled && !fastIn.isEnabled, string.concat(lane, " has a faster-than-finality bucket"));
         IPoolV2.TokenTransferFeeConfig memory fee =
-            p.pool.getTokenTransferFeeConfig(address(p.token), remote, bytes4(0), "");
+            p.pool.getTokenTransferFeeConfig(address(p.token), e.selector, bytes4(0), "");
         require(!fee.isEnabled, string.concat(lane, " has a token transfer fee"));
         console.log(
             string.concat(
                 lane,
                 ": remote pool ",
-                vm.toString(remotePools[0]),
+                vm.toString(e.remotePool),
                 ", outbound ",
                 vm.toString(outbound.capacity),
                 " @ ",
@@ -212,11 +254,45 @@ contract ActivateCcip is SafeTimelockScript {
         );
     }
 
-    function _limited(RateLimiter.TokenBucket memory b) private pure returns (bool) {
-        return b.isEnabled && b.capacity > 0 && b.rate > 0;
+    function _requireBucket(RateLimiter.TokenBucket memory b, uint256 capacity, uint256 rate, string memory what)
+        private
+        pure
+    {
+        require(
+            b.isEnabled && b.capacity == capacity && b.rate == rate,
+            string.concat(what, " limit is not lanes{}'s ", vm.toString(capacity), " @ ", vm.toString(rate), "/s")
+        );
     }
 
-    /// @dev The pool gets mint rights only once the Admin timelock owns it, so no single key ever
+    /// @dev The lanes{} of this chain's project store, each joined with its remote's active pool. Every
+    ///      lane must declare both buckets, so a missing `inbound` never reads as "no limit".
+    function _expectedLanes() internal view virtual returns (ExpectedLane[] memory lanes) {
+        (bool found, string memory name,) = _findLocalChainConfig();
+        require(found, "lanes: no config/chains file for this chain id");
+        string memory json = _localProjectJson(name);
+        require(vm.keyExistsJson(json, ".lanes"), "lanes: the project store has no lanes{}");
+        string[] memory keys = vm.parseJsonKeys(json, ".lanes");
+        lanes = new ExpectedLane[](keys.length);
+        for (uint256 i = 0; i < keys.length; i++) {
+            lanes[i] = _expectedLane(json, keys[i]);
+        }
+    }
+
+    function _expectedLane(string memory json, string memory key) private view returns (ExpectedLane memory e) {
+        string memory path = string.concat(".lanes.", key);
+        e.name = key;
+        e.selector = uint64(vm.parseJsonUint(json, string.concat(path, ".remoteSelector")));
+        e.remotePool = RegistryWriter._read(key, "tokenPool");
+        require(e.remotePool != address(0), string.concat("lanes: ", key, " has no addresses.active.tokenPool"));
+        (e.outboundCapacity, e.outboundRate) = _declaredBucket(json, path);
+        (e.inboundCapacity, e.inboundRate) = _declaredBucket(json, string.concat(path, ".inbound"));
+        require(
+            e.outboundCapacity > 0 && e.outboundRate > 0 && e.inboundCapacity > 0 && e.inboundRate > 0,
+            string.concat("lanes: ", key, " must declare a non-zero outbound and inbound capacity and rate")
+        );
+    }
+
+    /// @dev The pool gets mint rights only once the Admin timelock owns it, so the deployer key never
     ///      controls a pool that can mint.
     function _checkBeforeGov(Inputs memory p) internal view {
         require(p.pool.owner() == p.adminTimelock, "gov: ADMIN_TIMELOCK does not own the pool yet; land admin first");
@@ -254,6 +330,14 @@ contract ActivateCcip is SafeTimelockScript {
         _requireCannotMintOrBurn(t, p.govTimelock, "final: GOV_TIMELOCK");
         _requireCannotMintOrBurn(t, p.adminSafe, "final: ADMIN_SAFE");
         _requireCannotMintOrBurn(t, p.adminTimelock, "final: ADMIN_TIMELOCK");
+        _requireNoBurnMintAdmin(t, p.tokenDeployer, "final: TOKEN_DEPLOYER");
+        _requireNoBurnMintAdmin(t, p.govSafe, "final: GOV_SAFE");
+        _requireNoBurnMintAdmin(t, p.adminSafe, "final: ADMIN_SAFE");
+        _requireNoBurnMintAdmin(t, p.adminTimelock, "final: ADMIN_TIMELOCK");
+    }
+
+    function _requireNoBurnMintAdmin(CrossChainToken t, address account, string memory who) private view {
+        require(!t.hasRole(t.BURN_MINT_ADMIN_ROLE(), account), string.concat(who, " holds BURN_MINT_ADMIN_ROLE"));
     }
 
     function _checkAfterAdmin(Inputs memory p) internal view {

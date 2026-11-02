@@ -26,12 +26,54 @@ address constant ROUTER = 0x80226fc0Ee2b096224EeAc085Bb9a8cba1146f7D;
 
 uint64 constant BASE_SELECTOR = 15971525489660198786;
 uint64 constant BSC_SELECTOR = 11344663589394136015;
+uint64 constant ARB_SELECTOR = 4949039107694359620;
+address constant BASE_POOL = 0xeeAea0abE934E6f660A5a0B91B4cd9e509842f12;
+address constant BSC_POOL = 0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972;
+uint128 constant CAPACITY = 2_000_000e18;
+uint128 constant RATE = 55555555555555555555;
+uint128 constant INBOUND_CAPACITY = 2_200_000e18;
+uint128 constant INBOUND_RATE = 61111111111111111111;
 
 contract ActivateHarness is ActivateCcip {
     address internal immutable pool;
+    bool internal useProjectStore;
 
     constructor(address pool_) {
         pool = pool_;
+    }
+
+    bool internal sameSafes;
+
+    function readLanesFromProjectStore() external {
+        useProjectStore = true;
+    }
+
+    function useGovSafeAsAdminSafe() external {
+        sameSafes = true;
+    }
+
+    /// @dev The lanes{} PR 9 records for Ethereum, so the fork tests do not depend on the project store.
+    function _expectedLanes() internal view override returns (ExpectedLane[] memory lanes) {
+        if (useProjectStore) return super._expectedLanes();
+        lanes = new ExpectedLane[](2);
+        lanes[0] = ExpectedLane({
+            name: "ethereum-mainnet-base-1",
+            selector: BASE_SELECTOR,
+            remotePool: BASE_POOL,
+            outboundCapacity: CAPACITY,
+            outboundRate: RATE,
+            inboundCapacity: INBOUND_CAPACITY,
+            inboundRate: INBOUND_RATE
+        });
+        lanes[1] = ExpectedLane({
+            name: "binance_smart_chain-mainnet",
+            selector: BSC_SELECTOR,
+            remotePool: BSC_POOL,
+            outboundCapacity: CAPACITY,
+            outboundRate: RATE,
+            inboundCapacity: INBOUND_CAPACITY,
+            inboundRate: INBOUND_RATE
+        });
     }
 
     function _inputs() internal override returns (Inputs memory p) {
@@ -40,7 +82,7 @@ contract ActivateHarness is ActivateCcip {
         p.tokenDeployer = TOKEN_DEPLOYER;
         p.govSafe = GOV_SAFE;
         p.govTimelock = GOV_TIMELOCK;
-        p.adminSafe = ADMIN_SAFE;
+        p.adminSafe = sameSafes ? GOV_SAFE : ADMIN_SAFE;
         p.adminTimelock = ADMIN_TIMELOCK;
         _addChainConfig(p);
     }
@@ -65,8 +107,6 @@ contract ActivateHarness is ActivateCcip {
 ///         configured here the way the deployer will do it. Skipped when ETHEREUM_MAINNET_RPC_URL is unset.
 contract ActivateCcipForkTest is Test {
     uint256 internal constant FORK_BLOCK = 26298642;
-    uint128 internal constant CAPACITY = 2_000_000e18;
-    uint128 internal constant RATE = 55555555555555555555;
 
     BurnMintTokenPool internal pool;
     ActivateHarness internal activate;
@@ -79,8 +119,8 @@ contract ActivateCcipForkTest is Test {
         vm.startPrank(TOKEN_DEPLOYER);
         pool = new BurnMintTokenPool(IBurnMintERC20(TOKEN), 18, address(0), _rmnProxy(), ROUTER);
         TokenPool.ChainUpdate[] memory lanes = new TokenPool.ChainUpdate[](2);
-        lanes[0] = _lane(BASE_SELECTOR, makeAddr("basePool"));
-        lanes[1] = _lane(BSC_SELECTOR, makeAddr("bscPool"));
+        lanes[0] = _lane(BASE_SELECTOR, BASE_POOL);
+        lanes[1] = _lane(BSC_SELECTOR, BSC_POOL);
         pool.applyChainUpdates(new uint64[](0), lanes);
         pool.setDynamicConfig(ROUTER, ADMIN_SAFE, address(0));
         pool.transferOwnership(ADMIN_TIMELOCK);
@@ -166,7 +206,100 @@ contract ActivateCcipForkTest is Test {
 
         activate.landAdmin();
 
-        vm.expectRevert(bytes(string.concat("pool: lane ", vm.toString(BSC_SELECTOR), " inbound rate limit is off")));
+        vm.expectRevert(bytes(string.concat(_bscLane(), " inbound limit is not lanes{}'s ", _inboundPolicy())));
+        activate.gov();
+    }
+
+    function test_Gov_RejectsBucketAboveDeclared() public {
+        _setBscLimits(_limit(CAPACITY * 2, RATE), _limit(INBOUND_CAPACITY, INBOUND_RATE));
+        activate.landAdmin();
+        vm.expectRevert(
+            bytes(
+                string.concat(
+                    _bscLane(),
+                    " outbound limit is not lanes{}'s ",
+                    vm.toString(CAPACITY),
+                    " @ ",
+                    vm.toString(RATE),
+                    "/s"
+                )
+            )
+        );
+        activate.gov();
+    }
+
+    function test_Gov_RejectsUndeclaredLane() public {
+        TokenPool.ChainUpdate[] memory extra = new TokenPool.ChainUpdate[](1);
+        extra[0] = _lane(ARB_SELECTOR, makeAddr("deployerControlledPool"));
+        vm.prank(TOKEN_DEPLOYER);
+        pool.applyChainUpdates(new uint64[](0), extra);
+        activate.landAdmin();
+        vm.expectRevert(bytes(string.concat("pool: lane ", vm.toString(ARB_SELECTOR), " is not declared in lanes{}")));
+        activate.gov();
+    }
+
+    function test_Gov_RejectsWrongRemotePool() public {
+        uint64[] memory removes = new uint64[](1);
+        removes[0] = BSC_SELECTOR;
+        TokenPool.ChainUpdate[] memory replaced = new TokenPool.ChainUpdate[](1);
+        replaced[0] = _lane(BSC_SELECTOR, makeAddr("deployerControlledPool"));
+        vm.prank(TOKEN_DEPLOYER);
+        pool.applyChainUpdates(removes, replaced);
+        activate.landAdmin();
+        vm.expectRevert(bytes(string.concat(_bscLane(), " remote pool is not ", vm.toString(BSC_POOL))));
+        activate.gov();
+    }
+
+    function test_Gov_RejectsSecondRemotePool() public {
+        vm.prank(TOKEN_DEPLOYER);
+        pool.addRemotePool(BSC_SELECTOR, abi.encode(makeAddr("deployerControlledPool")));
+        activate.landAdmin();
+        vm.expectRevert(bytes(string.concat(_bscLane(), " remote pool is not ", vm.toString(BSC_POOL))));
+        activate.gov();
+    }
+
+    function test_Gov_RejectsFastFinalityBucket() public {
+        TokenPool.RateLimitConfigArgs[] memory args = new TokenPool.RateLimitConfigArgs[](1);
+        args[0] = TokenPool.RateLimitConfigArgs({
+            remoteChainSelector: BSC_SELECTOR,
+            fastFinality: true,
+            outboundRateLimiterConfig: _limit(CAPACITY, RATE),
+            inboundRateLimiterConfig: _limit(CAPACITY, RATE)
+        });
+        vm.prank(ADMIN_SAFE);
+        pool.setRateLimitConfig(args);
+        activate.landAdmin();
+        vm.expectRevert(bytes(string.concat(_bscLane(), " has a faster-than-finality bucket")));
+        activate.gov();
+    }
+
+    function test_Gov_RefusesEmptyLanesInProjectStore() public {
+        activate.readLanesFromProjectStore();
+        activate.landAdmin();
+        vm.expectRevert(bytes("pool: no lanes declared in lanes{}"));
+        activate.gov();
+    }
+
+    function test_Admin_RejectsSameSafeForGovAndAdmin() public {
+        activate.useGovSafeAsAdminSafe();
+        vm.expectRevert(bytes("safes: GOV_SAFE and ADMIN_SAFE are the same Safe"));
+        activate.admin();
+    }
+
+    function test_Gov_RejectsLowSafeThreshold() public {
+        activate.landAdmin();
+        vm.mockCall(GOV_SAFE, abi.encodeCall(ISafe.getThreshold, ()), abi.encode(uint256(1)));
+        vm.expectRevert(bytes("safes: GOV_SAFE threshold is below 2"));
+        activate.gov();
+    }
+
+    function test_Gov_RejectsAdminTimelockKeepingBurnMintAdmin() public {
+        CrossChainToken t = CrossChainToken(TOKEN);
+        bytes32 role = t.BURN_MINT_ADMIN_ROLE();
+        vm.prank(GOV_TIMELOCK);
+        t.grantRole(role, ADMIN_TIMELOCK);
+        activate.landAdmin();
+        vm.expectRevert(bytes("final: ADMIN_TIMELOCK holds BURN_MINT_ADMIN_ROLE"));
         activate.gov();
     }
 
@@ -194,14 +327,13 @@ contract ActivateCcipForkTest is Test {
         activate.gov();
     }
 
-    function test_Gov_RejectsPoolWithoutLanes() public {
-        uint64[] memory removes = new uint64[](2);
-        removes[0] = BASE_SELECTOR;
-        removes[1] = BSC_SELECTOR;
+    function test_Gov_RejectsMissingDeclaredLane() public {
+        uint64[] memory removes = new uint64[](1);
+        removes[0] = BSC_SELECTOR;
         vm.prank(TOKEN_DEPLOYER);
         pool.applyChainUpdates(removes, new TokenPool.ChainUpdate[](0));
         activate.landAdmin();
-        vm.expectRevert(bytes("pool: no lanes configured"));
+        vm.expectRevert(bytes(string.concat(_bscLane(), " is declared but not configured")));
         activate.gov();
     }
 
@@ -244,8 +376,28 @@ contract ActivateCcipForkTest is Test {
             remotePoolAddresses: pools,
             remoteTokenAddress: abi.encode(TOKEN),
             outboundRateLimiterConfig: _limit(CAPACITY, RATE),
-            inboundRateLimiterConfig: _limit(CAPACITY * 11 / 10, RATE * 11 / 10)
+            inboundRateLimiterConfig: _limit(INBOUND_CAPACITY, INBOUND_RATE)
         });
+    }
+
+    function _setBscLimits(RateLimiter.Config memory outbound, RateLimiter.Config memory inbound) internal {
+        TokenPool.RateLimitConfigArgs[] memory args = new TokenPool.RateLimitConfigArgs[](1);
+        args[0] = TokenPool.RateLimitConfigArgs({
+            remoteChainSelector: BSC_SELECTOR,
+            fastFinality: false,
+            outboundRateLimiterConfig: outbound,
+            inboundRateLimiterConfig: inbound
+        });
+        vm.prank(ADMIN_SAFE);
+        pool.setRateLimitConfig(args);
+    }
+
+    function _bscLane() internal pure returns (string memory) {
+        return string.concat("pool: lane binance_smart_chain-mainnet (", vm.toString(BSC_SELECTOR), ")");
+    }
+
+    function _inboundPolicy() internal pure returns (string memory) {
+        return string.concat(vm.toString(INBOUND_CAPACITY), " @ ", vm.toString(INBOUND_RATE), "/s");
     }
 
     function _limit(uint128 capacity, uint128 rate) internal pure returns (RateLimiter.Config memory) {
