@@ -77,10 +77,12 @@ contract DeployBurnMintTokenPool is Script {
         RegistryWriter._guard(selectorName, DeploymentRecorder._poolName(symbol, "BurnMint"));
 
         vm.startBroadcast();
-
         console.log(string.concat("\n[Step 1] Deploying BurnMintTokenPool on ", chainName));
         BurnMintTokenPool tokenPool =
             new BurnMintTokenPool(IBurnMintERC20(tokenAddress), decimals, poolHooks, config.rmnProxy, config.router);
+        // forge-lint: disable-next-line(unused-return) - the discarded CallerMode is necessarily a broadcast mode - this sits inside an open startBroadcast
+        (, address deployer,) = vm.readCallers();
+        vm.stopBroadcast();
         address tokenPoolAddress = address(tokenPool);
         console.log(string.concat("Token Pool deployed at: ", vm.toString(tokenPoolAddress)));
         console.log(helperConfig.getExplorerUrl(chainId, "/address/", tokenPoolAddress));
@@ -88,19 +90,25 @@ contract DeployBurnMintTokenPool is Script {
         console.log(
             string.concat("\n[Step 2] Granting mint and burn roles to token pool: ", vm.toString(tokenPoolAddress))
         );
-        try CrossChainToken(tokenAddress).grantMintAndBurnRoles(tokenPoolAddress) {
+        // Forge records a call made under broadcast even when a try/catch absorbs its revert, then refuses
+        // the whole run when it re-simulates on chain. So the grant is tried on a snapshot first.
+        if (_deployerCanGrantMintAndBurn(tokenAddress, tokenPoolAddress, deployer)) {
+            vm.startBroadcast();
+            CrossChainToken(tokenAddress).grantMintAndBurnRoles(tokenPoolAddress);
+            vm.stopBroadcast();
             OutcomeLog._sending(string.concat("grant mint and burn roles to ", vm.toString(tokenPoolAddress)));
-        } catch {
-            console.log(unicode"⚠️  grantMintAndBurnRoles() not found on token.");
+        } else {
+            console.log(
+                unicode"⚠️  The deployer cannot call grantMintAndBurnRoles() on this token: no role, or no such function."
+            );
             console.log(
                 string.concat(
-                    "   Please manually grant mint and burn roles to the token pool deployed at ",
-                    vm.toString(tokenPoolAddress)
+                    "   Grant mint and burn roles to ",
+                    vm.toString(tokenPoolAddress),
+                    " from the account that holds the token's burn-mint admin role."
                 )
             );
         }
-
-        vm.stopBroadcast();
 
         // Assert the on-chain typeAndVersion matches the version composed into the registry key - a
         // cheap guard against a pinned-dependency mismatch (recording a 2.0.0 key for a stale pool).
@@ -134,5 +142,23 @@ contract DeployBurnMintTokenPool is Script {
         );
         console.log("========================================");
         console.log("");
+    }
+
+    function _deployerCanGrantMintAndBurn(address token, address pool, address deployer) internal returns (bool ok) {
+        uint256 snapshotId = vm.snapshotState();
+        vm.prank(deployer);
+        try CrossChainToken(token).grantMintAndBurnRoles(pool) {
+            ok = _holdsRole(token, keccak256("MINTER_ROLE"), pool) && _holdsRole(token, keccak256("BURNER_ROLE"), pool);
+        } catch {
+            ok = false;
+        }
+        require(vm.revertToState(snapshotId), "could not restore the fork after probing the role grant");
+    }
+
+    /// @dev Low-level, so a token without hasRole() reads as "no role" instead of failing the decode.
+    function _holdsRole(address token, bytes32 role, address account) private view returns (bool) {
+        (bool ok, bytes memory ret) =
+            token.staticcall(abi.encodeWithSignature("hasRole(bytes32,address)", role, account));
+        return ok && ret.length == 32 && uint256(bytes32(ret)) == 1;
     }
 }

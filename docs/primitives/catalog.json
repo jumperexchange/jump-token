@@ -2,7 +2,7 @@
   "generatedBy": "script/docs/gen-primitives.mjs",
   "note": "Generated from the script/ tree and the Makefile. Do not edit by hand; run `npm run docs:catalog`.",
   "counts": {
-    "primitives": 71,
+    "primitives": 72,
     "makeTargets": 31
   },
   "primitives": [
@@ -753,6 +753,31 @@
         "TOKEN_PRE_MINT",
         "TOKEN_PRE_MINT_RECIPIENT",
         "TOKEN_SYMBOL"
+      ]
+    },
+    {
+      "name": "ActivateCcip",
+      "script": "script/governance/ActivateCcip.s.sol",
+      "group": "governance",
+      "description": "Puts a configured BurnMint pool into service in two Safe batches per chain: `admin` accepts pool ownership via the Admin timelock, then `gov` grants mint/burn and registers the pool via the Governance timelock.",
+      "modes": [
+        "read"
+      ],
+      "read_only": true,
+      "writes_onchain": false,
+      "destructive": false,
+      "inputs": [
+        "ADMIN_SAFE",
+        "ADMIN_SAFE_NONCE",
+        "ADMIN_TIMELOCK",
+        "ADMIN_TIMELOCK_SALT",
+        "GOV_SAFE",
+        "GOV_SAFE_NONCE",
+        "GOV_TIMELOCK",
+        "GOV_TIMELOCK_SALT",
+        "TOKEN",
+        "TOKEN_DEPLOYER",
+        "TOKEN_POOL"
       ]
     },
     {

@@ -67,6 +67,7 @@ at [`catalog.json`](catalog.json). These pages are generated from the scripts an
 
 ## governance
 
+- [ActivateCcip](governance/ActivateCcip.md) - Puts a configured BurnMint pool into service in two Safe batches per chain: `admin` accepts pool ownership via the Admin timelock, then `gov` grants mint/burn and registers the pool via the Governance timelock. _(read-only)_
 - [DeploySafe](governance/DeploySafe.md) - Deploys a Safe from the canonical Safe v1.4.1 stack: `SafeProxyFactory.createProxyWithNonce(SafeL2, setup(...), saltNonce)`. _(write)_
 - [DeployTimelock](governance/DeployTimelock.md) - Deploys a Safe-controlled OZ `TimelockController` through the deterministic CREATE2 factory: the Safe is the only proposer, canceller and executor, and the timelock has no external admin. _(write)_
 - [ExecuteBatch](governance/ExecuteBatch.md) - Composes several independently emitted Safe batches into ONE Safe meta-transaction. _(read-only)_
