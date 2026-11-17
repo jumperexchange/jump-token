@@ -86,3 +86,8 @@ doctor` end to end. Every make target documents the raw `forge script` it wraps 
 - [`docs/index.md`](docs/index.md) - the full documentation map.
 - Guides (how to accomplish an outcome), reference (schemas, version matrices, env vars), concepts
   (why it works), and the learnings layer (troubleshooting, gotchas, decisions) all hang off the index.
+
+## Ownership
+
+- Owner: API Expansion squad, reviewer Daniela (`@melianessa`).
+- Review channel: `#dev-sc-review`.
