@@ -5,16 +5,13 @@ import {console} from "forge-std/Script.sol";
 import {CrossChainToken} from "@chainlink/contracts-ccip/contracts/tokens/CrossChainToken.sol";
 import {BurnMintTokenPool} from "@chainlink/contracts-ccip/contracts/pools/BurnMintTokenPool.sol";
 import {TokenAdminRegistry} from "@chainlink/contracts-ccip/contracts/tokenAdminRegistry/TokenAdminRegistry.sol";
-import {IPoolV2} from "@chainlink/contracts-ccip/contracts/interfaces/IPoolV2.sol";
-import {RateLimiter} from "@chainlink/contracts-ccip/contracts/libraries/RateLimiter.sol";
 import {TimelockController} from "@openzeppelin/contracts@5.3.0/governance/TimelockController.sol";
 import {HelperConfig} from "../HelperConfig.s.sol";
 import {DeploymentRecorder} from "../utils/DeploymentRecorder.s.sol";
-import {LanePolicySource} from "../utils/LanePolicySource.s.sol";
 import {CctActions} from "../../src/actions/CctActions.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
 import {Timelocks} from "../../src/governance/Timelocks.sol";
-import {RegistryWriter} from "../../src/utils/RegistryWriter.sol";
+import {PoolLanes} from "./PoolLanes.s.sol";
 import {SafeTimelockScript} from "./SafeTimelockScript.s.sol";
 
 /// @notice Puts a configured BurnMint pool into service in two Safe batches per chain: `admin` accepts
@@ -43,20 +40,10 @@ import {SafeTimelockScript} from "./SafeTimelockScript.s.sol";
 ///   forge script script/governance/ActivateCcip.s.sol --sig "simulate()" --rpc-url <url>
 ///   forge script script/governance/ActivateCcip.s.sol --sig "gov()" --rpc-url <url>
 ///   forge script script/governance/ActivateCcip.s.sol --sig "admin()" --rpc-url <url>
-contract ActivateCcip is SafeTimelockScript, LanePolicySource {
+contract ActivateCcip is SafeTimelockScript, PoolLanes {
     bytes32 internal constant GOV_SALT = keccak256("JUMP CCIP activation: Governance timelock");
     bytes32 internal constant ADMIN_SALT = keccak256("JUMP CCIP activation: Admin timelock");
     uint256 internal constant MIN_SAFE_THRESHOLD = 2;
-
-    struct ExpectedLane {
-        string name;
-        uint64 selector;
-        address remotePool;
-        uint256 outboundCapacity;
-        uint256 outboundRate;
-        uint256 inboundCapacity;
-        uint256 inboundRate;
-    }
 
     struct Inputs {
         CrossChainToken token;
@@ -195,101 +182,10 @@ contract ActivateCcip is SafeTimelockScript, LanePolicySource {
 
         ExpectedLane[] memory expected = _expectedLanes();
         require(expected.length > 0, "pool: no lanes declared in lanes{}");
-        uint64[] memory remotes = pool.getSupportedChains();
-        for (uint256 i = 0; i < remotes.length; i++) {
-            require(
-                _isDeclared(expected, remotes[i]),
-                string.concat("pool: lane ", vm.toString(remotes[i]), " is not declared in lanes{}")
-            );
-        }
+        _requireOnlyDeclaredLanes(pool, expected);
         for (uint256 i = 0; i < expected.length; i++) {
-            _checkLane(p, expected[i]);
+            _checkLane(pool, address(p.token), expected[i]);
         }
-    }
-
-    function _isDeclared(ExpectedLane[] memory expected, uint64 selector) private pure returns (bool) {
-        for (uint256 i = 0; i < expected.length; i++) {
-            if (expected[i].selector == selector) return true;
-        }
-        return false;
-    }
-
-    function _checkLane(Inputs memory p, ExpectedLane memory e) internal view {
-        string memory lane = string.concat("pool: lane ", e.name, " (", vm.toString(e.selector), ")");
-        require(p.pool.isSupportedChain(e.selector), string.concat(lane, " is declared but not configured"));
-        require(
-            keccak256(p.pool.getRemoteToken(e.selector)) == keccak256(abi.encode(address(p.token))),
-            string.concat(lane, " remote token is not TOKEN's address")
-        );
-        bytes[] memory remotePools = p.pool.getRemotePools(e.selector);
-        require(
-            remotePools.length == 1 && keccak256(remotePools[0]) == keccak256(abi.encode(e.remotePool)),
-            string.concat(lane, " remote pool is not ", vm.toString(e.remotePool))
-        );
-        (RateLimiter.TokenBucket memory outbound, RateLimiter.TokenBucket memory inbound) =
-            p.pool.getCurrentRateLimiterState(e.selector, false);
-        _requireBucket(outbound, e.outboundCapacity, e.outboundRate, string.concat(lane, " outbound"));
-        _requireBucket(inbound, e.inboundCapacity, e.inboundRate, string.concat(lane, " inbound"));
-        (RateLimiter.TokenBucket memory fastOut, RateLimiter.TokenBucket memory fastIn) =
-            p.pool.getCurrentRateLimiterState(e.selector, true);
-        require(!fastOut.isEnabled && !fastIn.isEnabled, string.concat(lane, " has a faster-than-finality bucket"));
-        IPoolV2.TokenTransferFeeConfig memory fee =
-            p.pool.getTokenTransferFeeConfig(address(p.token), e.selector, bytes4(0), "");
-        require(!fee.isEnabled, string.concat(lane, " has a token transfer fee"));
-        console.log(
-            string.concat(
-                lane,
-                ": remote pool ",
-                vm.toString(e.remotePool),
-                ", outbound ",
-                vm.toString(outbound.capacity),
-                " @ ",
-                vm.toString(outbound.rate),
-                "/s, inbound ",
-                vm.toString(inbound.capacity),
-                " @ ",
-                vm.toString(inbound.rate),
-                "/s"
-            )
-        );
-    }
-
-    function _requireBucket(RateLimiter.TokenBucket memory b, uint256 capacity, uint256 rate, string memory what)
-        private
-        pure
-    {
-        require(
-            b.isEnabled && b.capacity == capacity && b.rate == rate,
-            string.concat(what, " limit is not lanes{}'s ", vm.toString(capacity), " @ ", vm.toString(rate), "/s")
-        );
-    }
-
-    /// @dev The lanes{} of this chain's project store, each joined with its remote's active pool. Every
-    ///      lane must declare both buckets, so a missing `inbound` never reads as "no limit".
-    function _expectedLanes() internal view virtual returns (ExpectedLane[] memory lanes) {
-        (bool found, string memory name,) = _findLocalChainConfig();
-        require(found, "lanes: no config/chains file for this chain id");
-        string memory json = _localProjectJson(name);
-        require(vm.keyExistsJson(json, ".lanes"), "lanes: the project store has no lanes{}");
-        string[] memory keys = vm.parseJsonKeys(json, ".lanes");
-        lanes = new ExpectedLane[](keys.length);
-        for (uint256 i = 0; i < keys.length; i++) {
-            lanes[i] = _expectedLane(json, keys[i]);
-        }
-    }
-
-    function _expectedLane(string memory json, string memory key) private view returns (ExpectedLane memory e) {
-        string memory path = string.concat(".lanes.", key);
-        e.name = key;
-        e.selector = uint64(vm.parseJsonUint(json, string.concat(path, ".remoteSelector")));
-        e.remotePool = RegistryWriter._read(key, "tokenPool");
-        require(e.remotePool != address(0), string.concat("lanes: ", key, " has no addresses.active.tokenPool"));
-        (e.outboundCapacity, e.outboundRate) = _declaredBucket(json, path);
-        (e.inboundCapacity, e.inboundRate) = _declaredBucket(json, string.concat(path, ".inbound"));
-        require(
-            e.outboundCapacity > 0 && e.outboundRate > 0 && e.inboundCapacity > 0 && e.inboundRate > 0,
-            string.concat("lanes: ", key, " must declare a non-zero outbound and inbound capacity and rate")
-        );
     }
 
     /// @dev The pool gets mint rights only once the Admin timelock owns it, so the deployer key never
@@ -343,15 +239,6 @@ contract ActivateCcip is SafeTimelockScript, LanePolicySource {
     function _checkAfterAdmin(Inputs memory p) internal view {
         require(p.pool.owner() == p.adminTimelock, "final: pool owner is not ADMIN_TIMELOCK");
         require(_pendingOwner(p.pool) == address(0), "final: a pool ownership transfer is pending");
-    }
-
-    /// @dev Ownable2Step has no pendingOwner getter: s_pendingOwner is slot 0, s_owner slot 1.
-    function _pendingOwner(BurnMintTokenPool pool) internal view returns (address) {
-        require(
-            address(uint160(uint256(vm.load(address(pool), bytes32(uint256(1)))))) == pool.owner(),
-            "pool: storage slot 1 is not owner(); the Ownable2Step layout changed"
-        );
-        return address(uint160(uint256(vm.load(address(pool), bytes32(0)))));
     }
 
     function _inputs() internal virtual returns (Inputs memory p) {

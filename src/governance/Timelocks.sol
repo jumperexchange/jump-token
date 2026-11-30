@@ -102,32 +102,66 @@ library Timelocks {
         require(
             tl.getMinDelay() == 0, "Timelocks: delay is not 0; schedule and execute must be separate Safe transactions"
         );
+        operationId = _operationId(timelock, calls, salt);
+        require(
+            !tl.isOperation(operationId),
+            string.concat("Timelocks: operation ", VM.toString(operationId), " already exists; use a new salt")
+        );
+        wrapped = new CctActions.Call[](2);
+        wrapped[0] = _scheduleCall(timelock, calls, salt, 0);
+        wrapped[1] = _executeCall(timelock, calls, salt);
+    }
 
-        address[] memory targets = new address[](calls.length);
-        uint256[] memory values = new uint256[](calls.length);
-        bytes[] memory payloads = new bytes[](calls.length);
+    /// @notice The timelock's id for the batch `calls` with no predecessor and `salt`.
+    function _operationId(address timelock, CctActions.Call[] memory calls, bytes32 salt)
+        internal
+        pure
+        returns (bytes32)
+    {
+        (address[] memory targets, uint256[] memory values, bytes[] memory payloads) = _split(calls);
+        return TimelockController(payable(timelock)).hashOperationBatch(targets, values, payloads, bytes32(0), salt);
+    }
+
+    /// @notice The `scheduleBatch` call for `calls`, ready after `delay` seconds.
+    function _scheduleCall(address timelock, CctActions.Call[] memory calls, bytes32 salt, uint256 delay)
+        internal
+        pure
+        returns (CctActions.Call memory)
+    {
+        (address[] memory targets, uint256[] memory values, bytes[] memory payloads) = _split(calls);
+        return CctActions.Call({
+            target: timelock,
+            value: 0,
+            data: abi.encodeCall(TimelockController.scheduleBatch, (targets, values, payloads, bytes32(0), salt, delay))
+        });
+    }
+
+    /// @notice The `executeBatch` call for `calls`, valid once their scheduled operation is ready.
+    function _executeCall(address timelock, CctActions.Call[] memory calls, bytes32 salt)
+        internal
+        pure
+        returns (CctActions.Call memory)
+    {
+        (address[] memory targets, uint256[] memory values, bytes[] memory payloads) = _split(calls);
+        return CctActions.Call({
+            target: timelock,
+            value: 0,
+            data: abi.encodeCall(TimelockController.executeBatch, (targets, values, payloads, bytes32(0), salt))
+        });
+    }
+
+    function _split(CctActions.Call[] memory calls)
+        private
+        pure
+        returns (address[] memory targets, uint256[] memory values, bytes[] memory payloads)
+    {
+        targets = new address[](calls.length);
+        values = new uint256[](calls.length);
+        payloads = new bytes[](calls.length);
         for (uint256 i = 0; i < calls.length; i++) {
             targets[i] = calls[i].target;
             values[i] = calls[i].value;
             payloads[i] = calls[i].data;
         }
-
-        operationId = tl.hashOperationBatch(targets, values, payloads, bytes32(0), salt);
-        require(
-            !tl.isOperation(operationId),
-            string.concat("Timelocks: operation ", VM.toString(operationId), " already exists; use a new salt")
-        );
-
-        wrapped = new CctActions.Call[](2);
-        wrapped[0] = CctActions.Call({
-            target: timelock,
-            value: 0,
-            data: abi.encodeCall(TimelockController.scheduleBatch, (targets, values, payloads, bytes32(0), salt, 0))
-        });
-        wrapped[1] = CctActions.Call({
-            target: timelock,
-            value: 0,
-            data: abi.encodeCall(TimelockController.executeBatch, (targets, values, payloads, bytes32(0), salt))
-        });
     }
 }
