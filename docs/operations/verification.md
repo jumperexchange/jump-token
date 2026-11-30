@@ -119,8 +119,33 @@ fallback forge uses when Etherscan v2 does not cover a chain.
 For a UUPS/ERC1967 proxy deployment, verify both the implementation and the proxy, then link the proxy to
 its implementation on the explorer so the proxy's read/write tabs expose the implementation ABI.
 
-## Deterministic deployment is a non-goal
+## Governance timelocks (CREATE2)
 
-The repo does not use deterministic deployment (CREATE2 / CreateX): it conflicts with the
-address-registry and redeploy-guard model, where the registry records what was actually deployed per
-chain and the guard refuses a duplicate. Addresses are recorded, not derived.
+`DeployTimelock` deploys the Safe-controlled `TimelockController` by calling the CREATE2 factory
+(`0x4e59b44847b379578588920cA78FbF26c0B4956C`), so its address is the same on every chain. forge
+records that as a call, not a contract creation, so `--verify` on the deploy does nothing; verify the
+timelock afterwards with the wrapper:
+
+```bash
+bash script/config/verify-contract.sh \
+  <chain> \
+  <timelock address> \
+  node_modules/@openzeppelin/contracts@5.3.0/governance/TimelockController.sol:TimelockController \
+  "$(cast abi-encode 'constructor(uint256,address[],address[],address)' <delay> '[<safe>]' '[<safe>]' 0x0000000000000000000000000000000000000000)"
+```
+
+Pass the constructor arguments explicitly: the creation transaction is the factory call, so an
+explorer may not find them on its own.
+
+The deployed bytecode ends in solc metadata hash `0xf993b18a…194e`, and `Timelocks` pins that hash
+(`DEPLOYED_METADATA_HASH`) so the address does not move with a local build. A local build can embed a
+different hash for the same source (forge picks remappings up from `node_modules`, and they are part of
+the hashed compiler input). Sourcify records such a build as a partial match (same code, different
+metadata). Whether Etherscan accepts it has not been tested yet; if it reports a bytecode mismatch,
+build from a checkout whose remappings match the deploy.
+
+## Deterministic deployment for everything else is a non-goal
+
+Apart from the timelocks above, the repo does not use deterministic deployment (CREATE2 / CreateX): it
+conflicts with the address-registry and redeploy-guard model, where the registry records what was
+actually deployed per chain and the guard refuses a duplicate. Addresses are recorded, not derived.
