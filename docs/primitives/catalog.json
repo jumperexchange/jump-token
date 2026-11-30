@@ -2,7 +2,7 @@
   "generatedBy": "script/docs/gen-primitives.mjs",
   "note": "Generated from the script/ tree and the Makefile. Do not edit by hand; run `npm run docs:catalog`.",
   "counts": {
-    "primitives": 72,
+    "primitives": 73,
     "makeTargets": 31
   },
   "primitives": [
@@ -777,6 +777,28 @@
         "GOV_TIMELOCK_SALT",
         "TOKEN",
         "TOKEN_DEPLOYER",
+        "TOKEN_POOL"
+      ]
+    },
+    {
+      "name": "AddRemoteChains",
+      "script": "script/governance/AddRemoteChains.s.sol",
+      "group": "governance",
+      "description": "Adds remote chains to a BurnMint pool owned by the Admin timelock: an Admin Safe batch that runs the pool's `applyChainUpdates` through the timelock.",
+      "modes": [
+        "read"
+      ],
+      "read_only": true,
+      "writes_onchain": false,
+      "destructive": false,
+      "inputs": [
+        "ADMIN_SAFE",
+        "ADMIN_SAFE_NONCE",
+        "ADMIN_TIMELOCK",
+        "ADMIN_TIMELOCK_SALT",
+        "OPERATION_SALT",
+        "REMOTE_CHAINS",
+        "TOKEN",
         "TOKEN_POOL"
       ]
     },
