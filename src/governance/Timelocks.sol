@@ -17,47 +17,60 @@ library Timelocks {
     ///         is `salt (32 bytes) || initCode`; it returns the 20-byte address it created.
     address internal constant CREATE2_FACTORY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
 
+    /// @notice The solc metadata hash in the deployed timelocks' bytecode. It hashes the compiler input,
+    ///         remappings included, and forge auto-detects remappings from node_modules, so a local build
+    ///         can carry another hash for the same code. Pinning it keeps the CREATE2 address stable.
+    bytes32 internal constant DEPLOYED_METADATA_HASH =
+        0xf993b18a71aa14cdae619da5a36a85fd7b71aad7e246d2c333b82e69b468194e;
+
+    /// @dev The CBOR tail solc 0.8.24 appends: `{"ipfs": 0x1220 || hash, "solc": 0.8.24}`, then its length.
+    bytes10 private constant CBOR_IPFS_PREFIX = 0xa2646970667358221220;
+    bytes11 private constant CBOR_SOLC_SUFFIX = 0x64736f6c63430008180033;
+    uint256 private constant CBOR_LENGTH = 53;
+
+    /// @notice `TimelockController`'s creation code with the deployed metadata hash in place of the
+    ///         local build's. Only the CBOR tail changes; it is data after the runtime code, never executed.
+    function _creationCode() internal pure returns (bytes memory code) {
+        code = type(TimelockController).creationCode;
+        bytes32 pinned = DEPLOYED_METADATA_HASH;
+        uint256 tailOffset = code.length - CBOR_LENGTH;
+        bytes32 head;
+        bytes32 foot;
+        assembly ("memory-safe") {
+            let tail := add(add(code, 32), tailOffset)
+            head := mload(tail)
+            foot := mload(add(tail, 42))
+            mstore(add(tail, 10), pinned)
+        }
+        require(
+            bytes10(head) == CBOR_IPFS_PREFIX && bytes11(foot) == CBOR_SOLC_SUFFIX,
+            "Timelocks: TimelockController does not end in solc 0.8.24 IPFS metadata"
+        );
+    }
+
     function _initCode(address safe, uint256 initialDelay) internal pure returns (bytes memory) {
         address[] memory roles = new address[](1);
         roles[0] = safe;
         bytes memory args = abi.encode(initialDelay, roles, roles, address(0));
         // Init code is creation code followed by the ABI-encoded constructor args, never hashed as a key.
         // forge-lint: disable-next-line(encode-packed-collision)
-        return abi.encodePacked(type(TimelockController).creationCode, args);
+        return abi.encodePacked(_creationCode(), args);
     }
 
     function _predict(address safe, uint256 initialDelay, bytes32 salt) internal pure returns (address) {
         return VM.computeCreate2Address(salt, keccak256(_initCode(safe, initialDelay)), CREATE2_FACTORY);
     }
 
-    /// @notice Deploys the timelock through the CREATE2 factory and returns its address. Call it only
-    ///         inside a broadcast.
-    /// @dev Under a broadcast, forge routes `new{salt}` through CREATE2_FACTORY and records a contract
-    ///      creation, so `forge script --verify` verifies it. Outside a broadcast, `new{salt}` deploys
-    ///      from the calling contract instead; use `_deployOnFork` there.
+    /// @notice Deploys the timelock by calling CREATE2_FACTORY with `_initCode`, inside a broadcast or on
+    ///         a fork. `new{salt}` would deploy the local build's metadata hash, at another address.
+    /// @dev forge records a call to the factory, not a contract creation, so `--verify` skips it.
     function _deploy(address safe, uint256 initialDelay, bytes32 salt) internal returns (address timelock) {
-        address[] memory roles = new address[](1);
-        roles[0] = safe;
-        timelock = address(new TimelockController{salt: salt}(initialDelay, roles, roles, address(0)));
-        _requirePredicted(timelock, safe, initialDelay, salt);
-    }
-
-    /// @notice Deploys the timelock by calling CREATE2_FACTORY directly, for local fork simulation where
-    ///         nothing is broadcast.
-    function _deployOnFork(address safe, uint256 initialDelay, bytes32 salt) internal returns (address timelock) {
         // The factory has no ABI: its calldata is the raw salt || initCode.
         // solhint-disable-next-line avoid-low-level-calls
         (bool ok, bytes memory ret) = CREATE2_FACTORY.call(abi.encodePacked(salt, _initCode(safe, initialDelay)));
         require(ok && ret.length == 20, "Timelocks: CREATE2 factory call failed");
         timelock = address(bytes20(ret));
-        _requirePredicted(timelock, safe, initialDelay, salt);
-    }
-
-    function _requirePredicted(address timelock, address safe, uint256 initialDelay, bytes32 salt) private pure {
-        require(
-            timelock == _predict(safe, initialDelay, salt),
-            "Timelocks: deployed address != prediction (outside a broadcast, use _deployOnFork)"
-        );
+        require(timelock == _predict(safe, initialDelay, salt), "Timelocks: deployed address != prediction");
     }
 
     /// @notice Reverts unless `timelock` is the deployed CREATE2 timelock of (`safe`, `initialDelay`,

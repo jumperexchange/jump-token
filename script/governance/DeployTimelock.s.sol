@@ -26,8 +26,10 @@ import {Timelocks} from "../../src/governance/Timelocks.sol";
 ///                      change cannot silently move the timelock to another address on a new chain
 ///
 ///   forge script script/governance/DeployTimelock.s.sol --sig "predict()" --rpc-url <url>
-///   forge script script/governance/DeployTimelock.s.sol --rpc-url <url> --account <name> --broadcast \
-///     --verify   # reads ETHERSCAN_API_KEY from the environment
+///   forge script script/governance/DeployTimelock.s.sol --rpc-url <url> --account <name> --broadcast
+///
+/// The deploy is a call to the CREATE2 factory, so `--verify` does not pick it up; verify the timelock
+/// separately (docs/operations/verification.md).
 contract DeployTimelock is Script {
     function predict() public view returns (address predicted) {
         (address safe, uint256 delay, bytes32 salt) = _inputs();

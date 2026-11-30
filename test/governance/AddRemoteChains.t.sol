@@ -9,13 +9,12 @@ import {IBurnMintERC20} from "@chainlink/contracts-ccip/contracts/interfaces/IBu
 import {RateLimiter} from "@chainlink/contracts-ccip/contracts/libraries/RateLimiter.sol";
 import {TimelockController} from "@openzeppelin/contracts@5.3.0/governance/TimelockController.sol";
 import {ISafe} from "../../src/base/ISafe.sol";
-import {Timelocks} from "../../src/governance/Timelocks.sol";
 import {AddRemoteChains} from "../../script/governance/AddRemoteChains.s.sol";
 
 address constant TOKEN = 0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0;
 address constant POOL = 0x4D60Ee0117963e58A8184431d4cD0d50Bcb28f90;
 address constant ADMIN_SAFE = 0x4a57B034319F80bc378d4B4D74c9E8E3bD2BCaa8;
-address constant LIVE_ADMIN_TIMELOCK = 0x4d8b261eB2dC1AB8A1b08488eA466CBA95A1dFeC;
+address constant ADMIN_TIMELOCK = 0x4d8b261eB2dC1AB8A1b08488eA466CBA95A1dFeC;
 address constant ROUTER = 0x80226fc0Ee2b096224EeAc085Bb9a8cba1146f7D;
 
 uint64 constant BASE_SELECTOR = 15971525489660198786;
@@ -34,16 +33,12 @@ uint128 constant INBOUND_RATE = 61111111111111111111;
 
 contract AddRemoteChainsHarness is AddRemoteChains {
     address internal pool = POOL;
-    address internal immutable adminTimelock;
-    bytes32 internal immutable adminTimelockSalt;
     string[] internal remoteChains;
     bool internal useProjectStore;
     bool internal arbWithoutInbound;
 
-    constructor(string[] memory remoteChains_, address adminTimelock_, bytes32 adminTimelockSalt_) {
+    constructor(string[] memory remoteChains_) {
         remoteChains = remoteChains_;
-        adminTimelock = adminTimelock_;
-        adminTimelockSalt = adminTimelockSalt_;
     }
 
     function setPool(address pool_) external {
@@ -94,8 +89,7 @@ contract AddRemoteChainsHarness is AddRemoteChains {
         p.token = CrossChainToken(TOKEN);
         p.pool = BurnMintTokenPool(pool);
         p.adminSafe = ADMIN_SAFE;
-        p.adminTimelock = adminTimelock;
-        p.adminTimelockSalt = adminTimelockSalt;
+        p.adminTimelock = ADMIN_TIMELOCK;
         p.remoteChains = remoteChains;
         p.operationSalt = DEFAULT_OPERATION_SALT;
     }
@@ -116,34 +110,24 @@ contract AddRemoteChainsHarness is AddRemoteChains {
     }
 }
 
-/// @notice Mainnet fork with the live JUMP pool, its lanes to Base and BSC, and the real Admin Safe.
-///         The pool moves from the live Admin timelock to a fresh CREATE2 timelock of the same Safe:
-///         a local build's TimelockController metadata hash differs from the deployed one, so the
-///         live timelock's address does not reproduce here. Skipped when ETHEREUM_MAINNET_RPC_URL is unset.
+/// @notice Mainnet fork with the live JUMP pool owned by the live Admin timelock (0 delay), its lanes to
+///         Base and BSC, and the real Admin Safe. Skipped when ETHEREUM_MAINNET_RPC_URL is unset.
 contract AddRemoteChainsForkTest is Test {
     uint256 internal constant FORK_BLOCK = 26528277;
-    bytes32 internal constant TIMELOCK_SALT = keccak256("AddRemoteChains fork test");
 
     BurnMintTokenPool internal pool = BurnMintTokenPool(POOL);
-    address internal adminTimelock;
 
     function setUp() public {
         string memory rpc = vm.envOr("ETHEREUM_MAINNET_RPC_URL", string(""));
         if (bytes(rpc).length == 0) vm.skip(true);
         vm.createSelectFork(rpc, FORK_BLOCK);
-
-        adminTimelock = Timelocks._deployOnFork(ADMIN_SAFE, 0, TIMELOCK_SALT);
-        vm.prank(LIVE_ADMIN_TIMELOCK);
-        pool.transferOwnership(adminTimelock);
-        vm.prank(adminTimelock);
-        pool.acceptOwnership();
     }
 
     function test_Simulate_AddsArbitrumThroughAdminSafeAndTimelock() public {
         _harness(_one("ethereum-mainnet-arbitrum-1")).simulate();
         _assertArbLane();
         assertEq(pool.getSupportedChains().length, 3);
-        assertEq(pool.owner(), adminTimelock);
+        assertEq(pool.owner(), ADMIN_TIMELOCK);
     }
 
     function test_Batch_LeavesForkStateUnchanged() public {
@@ -220,7 +204,7 @@ contract AddRemoteChainsForkTest is Test {
     }
 
     function test_RefusesPendingOwnershipTransfer() public {
-        vm.prank(adminTimelock);
+        vm.prank(ADMIN_TIMELOCK);
         pool.transferOwnership(makeAddr("someoneElse"));
         AddRemoteChainsHarness h = _harness(_one("ethereum-mainnet-arbitrum-1"));
         vm.expectRevert(bytes("pool: an ownership transfer is pending"));
@@ -316,7 +300,7 @@ contract AddRemoteChainsForkTest is Test {
         h.simulate();
         uint64[] memory removes = new uint64[](1);
         removes[0] = ARB_SELECTOR;
-        vm.prank(adminTimelock);
+        vm.prank(ADMIN_TIMELOCK);
         pool.applyChainUpdates(removes, new TokenPool.ChainUpdate[](0));
 
         vm.expectRevert(
@@ -347,12 +331,12 @@ contract AddRemoteChainsForkTest is Test {
     }
 
     function _setDelay(uint256 delay) internal {
-        vm.prank(adminTimelock);
-        TimelockController(payable(adminTimelock)).updateDelay(delay);
+        vm.prank(ADMIN_TIMELOCK);
+        TimelockController(payable(ADMIN_TIMELOCK)).updateDelay(delay);
     }
 
     function _harness(string[] memory names) internal returns (AddRemoteChainsHarness) {
-        return new AddRemoteChainsHarness(names, adminTimelock, TIMELOCK_SALT);
+        return new AddRemoteChainsHarness(names);
     }
 
     function _one(string memory name) internal pure returns (string[] memory names) {

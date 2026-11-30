@@ -76,10 +76,6 @@ contract MigrateTokenAdminForkTest is Test {
         migrate = new MigrateHarness();
     }
 
-    function test_PredictedTimelockAddressIsPinned() public pure {
-        assertEq(Timelocks._predict(GOV_SAFE, 0, bytes32(0)), GOV_TIMELOCK);
-    }
-
     function test_Simulate_EndsWithGovernanceTimelockAsOnlyAdmin() public {
         migrate.simulate();
     }
@@ -219,11 +215,6 @@ contract MigrateTokenAdminForkTest is Test {
         assertEq(CrossChainToken(TOKEN).defaultAdmin(), TREASURY_SAFE);
     }
 
-    function test_Deploy_OutsideBroadcastReverts() public {
-        vm.expectRevert(bytes("Timelocks: deployed address != prediction (outside a broadcast, use _deployOnFork)"));
-        this.deployOutsideBroadcast();
-    }
-
     function test_Accept_BuildsInSameBlockAsBegin() public {
         migrate.deployTimelock();
         migrate.execBegin();
@@ -307,10 +298,6 @@ contract MigrateTokenAdminForkTest is Test {
             bytes(string.concat("Timelocks: operation ", vm.toString(operationId), " already exists; use a new salt"))
         );
         migrate.wrapAccept();
-    }
-
-    function deployOutsideBroadcast() external {
-        Timelocks._deploy(GOV_SAFE, 0, bytes32(0));
     }
 
     function requireConfigured(address timelock, address safe) external view {

@@ -207,7 +207,7 @@ contract MigrateTokenAdmin is SafeTimelockScript {
         console.log("GOV_TIMELOCK is not deployed: deploying it on the local fork (nothing is sent).");
         bytes32 salt = vm.envOr("GOV_TIMELOCK_SALT", bytes32(0));
         require(
-            Timelocks._deployOnFork(p.govSafe, 0, salt) == p.govTimelock,
+            Timelocks._deploy(p.govSafe, 0, salt) == p.govTimelock,
             "GOV_TIMELOCK is not the CREATE2 address of GOV_SAFE and salt"
         );
     }
