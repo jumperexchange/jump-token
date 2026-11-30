@@ -37,6 +37,7 @@ uint128 constant INBOUND_RATE = 61111111111111111111;
 contract ActivateHarness is ActivateCcip {
     address internal immutable pool;
     bool internal useProjectStore;
+    bool internal noLanes;
 
     constructor(address pool_) {
         pool = pool_;
@@ -48,6 +49,10 @@ contract ActivateHarness is ActivateCcip {
         useProjectStore = true;
     }
 
+    function declareNoLanes() external {
+        noLanes = true;
+    }
+
     function useGovSafeAsAdminSafe() external {
         sameSafes = true;
     }
@@ -55,6 +60,7 @@ contract ActivateHarness is ActivateCcip {
     /// @dev The lanes{} PR 9 records for Ethereum, so the fork tests do not depend on the project store.
     function _expectedLanes() internal view override returns (ExpectedLane[] memory lanes) {
         if (useProjectStore) return super._expectedLanes();
+        if (noLanes) return new ExpectedLane[](0);
         lanes = new ExpectedLane[](2);
         lanes[0] = ExpectedLane({
             name: "ethereum-mainnet-base-1",
@@ -275,11 +281,17 @@ contract ActivateCcipForkTest is Test {
         activate.gov();
     }
 
-    function test_Gov_RefusesEmptyLanesInProjectStore() public {
-        activate.readLanesFromProjectStore();
+    function test_Gov_RefusesEmptyLanes() public {
+        activate.declareNoLanes();
         activate.landAdmin();
         vm.expectRevert(bytes("pool: no lanes declared in lanes{}"));
         activate.gov();
+    }
+
+    function test_Gov_AcceptsTheProjectStoreLanes() public {
+        activate.readLanesFromProjectStore();
+        activate.landAdmin();
+        assertNotEq(activate.gov(), bytes32(0));
     }
 
     function test_Admin_RejectsSameSafeForGovAndAdmin() public {
