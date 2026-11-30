@@ -23,8 +23,9 @@ abstract contract PoolLanes is LanePolicySource {
         uint256 inboundRate;
     }
 
-    /// @dev The lanes{} of this chain's project store. Every lane must declare both buckets, so a
-    ///      missing `inbound` never reads as "no limit".
+    /// @dev The lanes{} of this chain's project store. Remote addresses and limits are read here but
+    ///      required only by `_requireUsable`, on the lanes a script checks or adds, so a declared lane
+    ///      whose remote is not deployed yet does not block the others.
     function _expectedLanes() internal view virtual returns (ExpectedLane[] memory lanes) {
         (bool found, string memory name,) = _findLocalChainConfig();
         require(found, "lanes: no config/chains file for this chain id");
@@ -37,20 +38,54 @@ abstract contract PoolLanes is LanePolicySource {
         }
     }
 
-    function _expectedLane(string memory json, string memory key) private view returns (ExpectedLane memory e) {
+    function _expectedLane(string memory json, string memory key) internal view returns (ExpectedLane memory e) {
         string memory path = string.concat(".lanes.", key);
         e.name = key;
         e.selector = uint64(vm.parseJsonUint(json, string.concat(path, ".remoteSelector")));
+        uint64 configSelector = uint64(vm.parseJsonUint(_remoteConfigJson(key), ".chainSelector"));
+        require(
+            e.selector == configSelector,
+            string.concat(
+                "lanes: ",
+                key,
+                " remoteSelector ",
+                vm.toString(e.selector),
+                " is not config/chains/",
+                key,
+                ".json's chainSelector ",
+                vm.toString(configSelector)
+            )
+        );
+        // A non-EVM (base58) value reads as address(0); `_requireUsable` names the family instead.
         e.remotePool = RegistryWriter._read(key, "tokenPool");
-        require(e.remotePool != address(0), string.concat("lanes: ", key, " has no addresses.active.tokenPool"));
         e.remoteToken = RegistryWriter._read(key, "token");
-        require(e.remoteToken != address(0), string.concat("lanes: ", key, " has no addresses.active.token"));
         (e.outboundCapacity, e.outboundRate) = _declaredBucket(json, path);
         (e.inboundCapacity, e.inboundRate) = _declaredBucket(json, string.concat(path, ".inbound"));
-        _requireDeclaredLimits(e);
     }
 
-    function _requireDeclaredLimits(ExpectedLane memory e) internal pure {
+    /// @dev `make add-lane` refuses a remote without a config file, so a lanes{} key always has one.
+    function _remoteConfigJson(string memory key) private view returns (string memory) {
+        string memory path = string.concat(vm.projectRoot(), "/config/chains/", key, ".json");
+        require(vm.exists(path), string.concat("lanes: ", key, " has no config/chains/", key, ".json"));
+        return vm.readFile(path);
+    }
+
+    /// @dev The remote is an EVM chain with a recorded token and pool, and the lane declares both
+    ///      buckets, so a missing `inbound` never reads as "no limit". Lanes without a config file
+    ///      (test fixtures) count as EVM.
+    function _requireUsable(ExpectedLane memory e) internal view {
+        string memory path = string.concat(vm.projectRoot(), "/config/chains/", e.name, ".json");
+        if (vm.exists(path)) {
+            string memory json = vm.readFile(path);
+            string memory family =
+                vm.keyExistsJson(json, ".chainFamily") ? vm.parseJsonString(json, ".chainFamily") : "evm";
+            require(
+                keccak256(bytes(family)) == keccak256("evm"),
+                string.concat("lanes: ", e.name, " is a ", family, " chain; these scripts check EVM remotes only")
+            );
+        }
+        require(e.remotePool != address(0), string.concat("lanes: ", e.name, " has no addresses.active.tokenPool"));
+        require(e.remoteToken != address(0), string.concat("lanes: ", e.name, " has no addresses.active.token"));
         require(
             e.outboundCapacity > 0 && e.outboundRate > 0 && e.inboundCapacity > 0 && e.inboundRate > 0,
             string.concat("lanes: ", e.name, " must declare a non-zero outbound and inbound capacity and rate")
@@ -83,6 +118,7 @@ abstract contract PoolLanes is LanePolicySource {
     function _checkLane(BurnMintTokenPool pool, address token, ExpectedLane memory e) internal view {
         string memory lane = _laneLabel(e);
         require(pool.isSupportedChain(e.selector), string.concat(lane, " is declared but not configured"));
+        _requireUsable(e);
         require(
             keccak256(pool.getRemoteToken(e.selector)) == keccak256(abi.encode(e.remoteToken)),
             string.concat(lane, " remote token is not ", vm.toString(e.remoteToken))

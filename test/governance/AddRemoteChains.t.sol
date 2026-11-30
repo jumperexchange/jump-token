@@ -21,6 +21,7 @@ uint64 constant BASE_SELECTOR = 15971525489660198786;
 uint64 constant BSC_SELECTOR = 11344663589394136015;
 uint64 constant ARB_SELECTOR = 4949039107694359620;
 uint64 constant SECOND_SELECTOR = 1234567890123456789;
+uint64 constant SOLANA_DEVNET_SELECTOR = 16423721717087811551;
 address constant BASE_POOL = 0xeeAea0abE934E6f660A5a0B91B4cd9e509842f12;
 address constant BSC_POOL = 0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972;
 address constant ARB_POOL = 0x000000000000000000000000000000000000A4b1;
@@ -36,6 +37,8 @@ contract AddRemoteChainsHarness is AddRemoteChains {
     string[] internal remoteChains;
     bool internal useProjectStore;
     bool internal arbWithoutInbound;
+    bool internal secondUndeployed;
+    bytes32 internal expectedOperationId;
 
     constructor(string[] memory remoteChains_) {
         remoteChains = remoteChains_;
@@ -53,15 +56,30 @@ contract AddRemoteChainsHarness is AddRemoteChains {
         arbWithoutInbound = true;
     }
 
-    /// @dev Ethereum's recorded lanes{} plus Arbitrum and a second new remote, so the tests do not
-    ///      depend on the project store.
+    function undeploySecondRemote() external {
+        secondUndeployed = true;
+    }
+
+    function expectOperationId(bytes32 id) external {
+        expectedOperationId = id;
+    }
+
+    function laneFromJson(string memory json, string memory key) external view returns (ExpectedLane memory) {
+        return _expectedLane(json, key);
+    }
+
+    /// @dev Ethereum's recorded lanes{} plus Arbitrum, a second new remote and a Solana lane with no
+    ///      EVM addresses, so the tests do not depend on the project store and every run shows that a
+    ///      declared lane the batch does not touch need not be usable.
     function _expectedLanes() internal view override returns (ExpectedLane[] memory lanes) {
         if (useProjectStore) return super._expectedLanes();
-        lanes = new ExpectedLane[](4);
+        lanes = new ExpectedLane[](5);
         lanes[0] = _lane("ethereum-mainnet-base-1", BASE_SELECTOR, BASE_POOL, TOKEN);
         lanes[1] = _lane("binance_smart_chain-mainnet", BSC_SELECTOR, BSC_POOL, TOKEN);
         lanes[2] = _lane("ethereum-mainnet-arbitrum-1", ARB_SELECTOR, ARB_POOL, ARB_TOKEN);
         lanes[3] = _lane("second-remote", SECOND_SELECTOR, SECOND_POOL, TOKEN);
+        lanes[4] = _lane("solana-devnet", SOLANA_DEVNET_SELECTOR, address(0), address(0));
+        if (secondUndeployed) lanes[3].remotePool = address(0);
         if (arbWithoutInbound) {
             lanes[2].inboundCapacity = 0;
             lanes[2].inboundRate = 0;
@@ -92,6 +110,7 @@ contract AddRemoteChainsHarness is AddRemoteChains {
         p.adminTimelock = ADMIN_TIMELOCK;
         p.remoteChains = remoteChains;
         p.operationSalt = DEFAULT_OPERATION_SALT;
+        p.expectedOperationId = expectedOperationId;
     }
 
     function operationId() external view returns (bytes32) {
@@ -165,6 +184,7 @@ contract AddRemoteChainsForkTest is Test {
         assertFalse(pool.isSupportedChain(ARB_SELECTOR));
 
         vm.warp(block.timestamp + 2 days);
+        h.expectOperationId(h.operationId());
         assertEq(uint8(h.nextStep()), uint8(AddRemoteChains.Step.Execute));
         h.batch();
         h.landNextStep();
@@ -187,6 +207,33 @@ contract AddRemoteChainsForkTest is Test {
             )
         );
         h.batch();
+    }
+
+    function test_Batch_RefusesAnotherOperationThanOperationId() public {
+        _setDelay(2 days);
+        AddRemoteChainsHarness scheduled = _harness(_one("ethereum-mainnet-arbitrum-1"));
+        bytes32 op = scheduled.operationId();
+        scheduled.landNextStep();
+        vm.warp(block.timestamp + 2 days);
+
+        string[] memory names = new string[](2);
+        names[0] = "ethereum-mainnet-arbitrum-1";
+        names[1] = "second-remote";
+        AddRemoteChainsHarness edited = _harness(names);
+        bytes32 editedOp = edited.operationId();
+        edited.expectOperationId(op);
+        vm.expectRevert(
+            bytes(
+                string.concat(
+                    "timelock: this batch is operation ",
+                    vm.toString(editedOp),
+                    ", not OPERATION_ID ",
+                    vm.toString(op),
+                    "; lanes{}, REMOTE_CHAINS or OPERATION_SALT changed since it was scheduled"
+                )
+            )
+        );
+        edited.batch();
     }
 
     function test_Simulate_WaitsOutNonZeroDelay() public {
@@ -219,6 +266,42 @@ contract AddRemoteChainsForkTest is Test {
             bytes("lanes: ethereum-mainnet-arbitrum-1 must declare a non-zero outbound and inbound capacity and rate")
         );
         h.batch();
+    }
+
+    function test_RefusesRemoteWithoutRecordedPool() public {
+        AddRemoteChainsHarness h = _harness(_one("second-remote"));
+        h.undeploySecondRemote();
+        vm.expectRevert(bytes("lanes: second-remote has no addresses.active.tokenPool"));
+        h.batch();
+    }
+
+    function test_RefusesNonEvmRemote() public {
+        AddRemoteChainsHarness h = _harness(_one("solana-devnet"));
+        vm.expectRevert(bytes("lanes: solana-devnet is a svm chain; these scripts check EVM remotes only"));
+        h.batch();
+    }
+
+    function test_RefusesRemoteSelectorThatIsNotTheChainConfigs() public {
+        AddRemoteChainsHarness h = _harness(_one("ethereum-mainnet-arbitrum-1"));
+        string memory json =
+            string.concat('{"lanes":{"ethereum-mainnet-base-1":{"remoteSelector":"', vm.toString(BSC_SELECTOR), '"}}}');
+        vm.expectRevert(
+            bytes(
+                string.concat(
+                    "lanes: ethereum-mainnet-base-1 remoteSelector ",
+                    vm.toString(BSC_SELECTOR),
+                    " is not config/chains/ethereum-mainnet-base-1.json's chainSelector ",
+                    vm.toString(BASE_SELECTOR)
+                )
+            )
+        );
+        h.laneFromJson(json, "ethereum-mainnet-base-1");
+    }
+
+    function test_RefusesLaneWithoutChainConfig() public {
+        AddRemoteChainsHarness h = _harness(_one("ethereum-mainnet-arbitrum-1"));
+        vm.expectRevert(bytes("lanes: zz-scratch-none has no config/chains/zz-scratch-none.json"));
+        h.laneFromJson('{"lanes":{"zz-scratch-none":{"remoteSelector":"1"}}}', "zz-scratch-none");
     }
 
     function test_RefusesChainNotInLanes() public {

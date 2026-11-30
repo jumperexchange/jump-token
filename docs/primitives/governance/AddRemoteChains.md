@@ -21,6 +21,7 @@ Adds remote chains to a BurnMint pool owned by the Admin timelock: an Admin Safe
 | `ADMIN_SAFE_NONCE` | See the script header. |
 | `ADMIN_TIMELOCK` | See the script header. |
 | `ADMIN_TIMELOCK_SALT` | See the script header. |
+| `OPERATION_ID` | See the script header. |
 | `OPERATION_SALT` | See the script header. |
 | `REMOTE_CHAINS` | See the script header. |
 | `TOKEN` | See the script header. |

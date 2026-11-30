@@ -35,6 +35,8 @@ import {SafeTimelockScript} from "./SafeTimelockScript.s.sol";
 ///   ADMIN_TIMELOCK_SALT  (optional) the Admin timelock's CREATE2 salt, default 0x0
 ///   ADMIN_SAFE_NONCE     (optional) build the batch for a later Admin Safe nonce than the current one
 ///   OPERATION_SALT       (optional) the timelock operation salt; change it only to repeat an executed batch
+///   OPERATION_ID         (optional) the operation the batch must build; set it to the id the schedule run
+///                        printed, so a lanes{} edit before the execute run is refused, not scheduled anew
 ///
 ///   forge script script/governance/AddRemoteChains.s.sol --sig "simulate()" --rpc-url <url>
 ///   forge script script/governance/AddRemoteChains.s.sol --sig "batch()" --rpc-url <url>
@@ -56,6 +58,7 @@ contract AddRemoteChains is SafeTimelockScript, PoolLanes {
         bytes32 adminTimelockSalt;
         string[] remoteChains;
         bytes32 operationSalt;
+        bytes32 expectedOperationId;
     }
 
     struct Plan {
@@ -84,6 +87,13 @@ contract AddRemoteChains is SafeTimelockScript, PoolLanes {
             "ADMIN_SAFE_NONCE"
         );
         console.log(string.concat("Timelock operation: ", vm.toString(plan.operationId)));
+        if (plan.step == Step.Schedule) {
+            console.log(
+                string.concat(
+                    "Once it is ready, rerun batch() with OPERATION_ID=", vm.toString(plan.operationId), " to execute"
+                )
+            );
+        }
     }
 
     function simulate() external {
@@ -108,6 +118,16 @@ contract AddRemoteChains is SafeTimelockScript, PoolLanes {
         _checkBefore(p, expected, plan.adds);
         plan.calls = CctActions._applyChainUpdates(address(p.pool), new uint64[](0), _chainUpdates(plan.adds));
         plan.operationId = Timelocks._operationId(p.adminTimelock, plan.calls, p.operationSalt);
+        require(
+            p.expectedOperationId == bytes32(0) || plan.operationId == p.expectedOperationId,
+            string.concat(
+                "timelock: this batch is operation ",
+                vm.toString(plan.operationId),
+                ", not OPERATION_ID ",
+                vm.toString(p.expectedOperationId),
+                "; lanes{}, REMOTE_CHAINS or OPERATION_SALT changed since it was scheduled"
+            )
+        );
         plan.step = _nextStep(p, plan.operationId);
     }
 
@@ -206,7 +226,7 @@ contract AddRemoteChains is SafeTimelockScript, PoolLanes {
 
     function _selectAdds(ExpectedLane[] memory expected, string[] memory names)
         internal
-        pure
+        view
         returns (ExpectedLane[] memory adds)
     {
         require(names.length > 0, "REMOTE_CHAINS is empty");
@@ -216,7 +236,7 @@ contract AddRemoteChains is SafeTimelockScript, PoolLanes {
                 require(!_same(names[i], names[j]), string.concat("REMOTE_CHAINS lists ", names[i], " twice"));
             }
             adds[i] = _declaredLane(expected, names[i]);
-            _requireDeclaredLimits(adds[i]);
+            _requireUsable(adds[i]);
         }
     }
 
@@ -272,5 +292,6 @@ contract AddRemoteChains is SafeTimelockScript, PoolLanes {
         p.adminTimelockSalt = vm.envOr("ADMIN_TIMELOCK_SALT", bytes32(0));
         p.remoteChains = vm.envString("REMOTE_CHAINS", ",");
         p.operationSalt = vm.envOr("OPERATION_SALT", DEFAULT_OPERATION_SALT);
+        p.expectedOperationId = vm.envOr("OPERATION_ID", bytes32(0));
     }
 }
