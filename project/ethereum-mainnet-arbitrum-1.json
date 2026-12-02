@@ -1,0 +1,43 @@
+{
+  "addresses": {
+    "active": {
+      "token": "0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0",
+      "tokenPool": "0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972"
+    },
+    "deployments": {
+      "JUMP_BurnMintTokenPool_2.0.0": "0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972",
+      "JUMP_Token": "0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0"
+    }
+  },
+  "lanes": {
+    "binance_smart_chain-mainnet": {
+      "capacity": "2000000000000000000000000",
+      "inbound": {
+        "capacity": "2200000000000000000000000",
+        "rate": "61111111111111111111"
+      },
+      "rate": "55555555555555555555",
+      "remoteSelector": "11344663589394136015"
+    },
+    "ethereum-mainnet": {
+      "capacity": "2000000000000000000000000",
+      "inbound": {
+        "capacity": "220000000000000000000000000",
+        "rate": "61111111111111111111"
+      },
+      "rate": "55555555555555555555",
+      "remoteSelector": "5009297550715157269"
+    },
+    "ethereum-mainnet-base-1": {
+      "capacity": "2000000000000000000000000",
+      "inbound": {
+        "capacity": "2200000000000000000000000",
+        "rate": "61111111111111111111"
+      },
+      "rate": "55555555555555555555",
+      "remoteSelector": "15971525489660198786"
+    }
+  },
+  "roles": {},
+  "schema": 3
+}

@@ -19,6 +19,15 @@
       "rate": "55555555555555555555",
       "remoteSelector": "11344663589394136015"
     },
+    "ethereum-mainnet-arbitrum-1": {
+      "capacity": "2000000000000000000000000",
+      "inbound": {
+        "capacity": "2200000000000000000000000",
+        "rate": "61111111111111111111"
+      },
+      "rate": "55555555555555555555",
+      "remoteSelector": "4949039107694359620"
+    },
     "ethereum-mainnet-base-1": {
       "capacity": "2000000000000000000000000",
       "inbound": {
