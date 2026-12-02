@@ -38,52 +38,6 @@
       "remoteSelector": "15971525489660198786"
     }
   },
-  "roles": {
-    "governance": {
-      "timelock": {
-        "address": "0x4d8b261eB2dC1AB8A1b08488eA466CBA95A1dFeC",
-        "minDelay": 0
-      }
-    },
-    "pool": {
-      "address": "0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972",
-      "feeAdmin": "0x0000000000000000000000000000000000000000",
-      "hooks": "0x0000000000000000000000000000000000000000",
-      "owner": "0x4d8b261eB2dC1AB8A1b08488eA466CBA95A1dFeC",
-      "rateLimitAdmin": "0x4a57B034319F80bc378d4B4D74c9E8E3bD2BCaa8"
-    },
-    "token": {
-      "address": "0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0",
-      "burnMintRoleAdmins": {
-        "complete": true,
-        "holders": [
-          "0xD472d7Fa39fD67Aff3fd41946fFcE0566D9457a4"
-        ],
-        "scannedFromBlock": 529100590
-      },
-      "burners": {
-        "complete": true,
-        "holders": [
-          "0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972"
-        ],
-        "scannedFromBlock": 529100590
-      },
-      "ccipAdmin": "0xD472d7Fa39fD67Aff3fd41946fFcE0566D9457a4",
-      "defaultAdmin": "0xD472d7Fa39fD67Aff3fd41946fFcE0566D9457a4",
-      "minters": {
-        "complete": true,
-        "holders": [
-          "0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972"
-        ],
-        "scannedFromBlock": 529100590
-      },
-      "type": "crosschain"
-    },
-    "tokenAdminRegistry": {
-      "administrator": "0xD472d7Fa39fD67Aff3fd41946fFcE0566D9457a4",
-      "pendingAdministrator": "0x0000000000000000000000000000000000000000",
-      "registry": "0x39AE1032cF4B334a1Ed41cdD0833bdD7c7E7751E"
-    }
-  },
+  "roles": {},
   "schema": 3
 }
