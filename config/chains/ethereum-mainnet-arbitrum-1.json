@@ -1,0 +1,26 @@
+{
+  "ccip": {
+    "feeQuoter": "0x0CD18bCDC13DB7465b2Ff5728Ca045aDeC1D182f",
+    "feeTokens": [
+      "0xf97f4df75117a78c1A5a0DBb814Af92458539FB4",
+      "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+      "0x7dfF72693f6A4149b17e7C6314655f6A9F7c8B33"
+    ],
+    "link": "0xf97f4df75117a78c1A5a0DBb814Af92458539FB4",
+    "registryModuleOwnerCustom": "0x1f1df9f7fc939E71819F766978d8F900B816761b",
+    "rmnProxy": "0xC311a21e6fEf769344EB1515588B9d535662a145",
+    "router": "0x141fa059441E0ca23ce184B6A78bafD2A517DdE8",
+    "tokenAdminRegistry": "0x39AE1032cF4B334a1Ed41cdD0833bdD7c7E7751E",
+    "tokenPoolFactory": "0x5c4b24A9c8B840399611f707bAaF1B1343054dE9"
+  },
+  "chainFamily": "evm",
+  "chainId": "42161",
+  "chainNameIdentifier": "ETHEREUM_MAINNET_ARBITRUM_1",
+  "chainSelector": "4949039107694359620",
+  "displayName": "Arbitrum Mainnet",
+  "environment": "mainnet",
+  "explorerUrl": "https://arbiscan.io",
+  "name": "ethereum-mainnet-arbitrum-1",
+  "nativeCurrencySymbol": "ETH",
+  "rpcEnv": "ETHEREUM_MAINNET_ARBITRUM_1_RPC_URL"
+}
