@@ -1,0 +1,25 @@
+{
+  "ccip": {
+    "feeQuoter": "0x45B95826abba0dB0324D4969E94863ab1c818257",
+    "feeTokens": [
+      "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
+      "0x492641F648a4986844848E0beFE66D14817bCE34"
+    ],
+    "link": "0x492641F648a4986844848E0beFE66D14817bCE34",
+    "registryModuleOwnerCustom": "0x3237c0D7B58BEc8Dc17F00103B784Bd6678f789E",
+    "rmnProxy": "0xe8464c353210Cc398A45dB2454FBc5BCd25fFf20",
+    "router": "0x06fC836cf9839B1cd891C440A0a45242DA6Ae1c9",
+    "tokenAdminRegistry": "0x1912C3cFafE8A76A32a92861d815aC2837F237Ca",
+    "tokenPoolFactory": "0x614B367841ec854994706f06AAB4aA2C80Fe06D9"
+  },
+  "chainFamily": "evm",
+  "chainId": "4663",
+  "chainNameIdentifier": "ROBINHOOD_MAINNET",
+  "chainSelector": "6180753054346818345",
+  "displayName": "Robinhood Mainnet",
+  "environment": "mainnet",
+  "explorerUrl": "https://8crv4vmq6tiu1yqr.blockscout.com",
+  "name": "robinhood-mainnet",
+  "nativeCurrencySymbol": "ETH",
+  "rpcEnv": "ROBINHOOD_MAINNET_RPC_URL"
+}
