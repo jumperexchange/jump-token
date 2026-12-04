@@ -64,6 +64,9 @@ This is a review of deployed configuration. JUMP has no code of its own to revie
    items in [section 4](#4-current-exceptions).
 2. Find any way to mint, burn, move, lock or block JUMP, or to change any in-scope configuration,
    other than through the governance described in [Governance](#governance).
+3. Confirm that the deployer EOA `0x8E074360EBe367558EB5363eabE601eB396Ac450` holds no power on any
+   chain: no role, ownership, admin right, pending transfer, Safe ownership or token balance that
+   gives it control over JUMP or its configuration.
 
 ### In-scope contracts
 
