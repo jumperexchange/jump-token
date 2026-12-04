@@ -61,14 +61,13 @@ In scope:
 - The deployed token, pools, timelocks and their configuration on the five chains in the table below,
   including the JUMP entries in Chainlink's TokenAdminRegistry and the three Safes' owners, thresholds,
   modules and guards.
-- The scripts in this repository that deployed the contracts and built the Safe batches. The
-  remaining changes in [section 4](#4-current-exceptions) will use the same scripts:
-  `script/deploy/DeployToken.s.sol`, `script/deploy/DeployBurnMintTokenPool.s.sol`,
-  `script/governance/` and `jump/add-remote-chain.sh`. The per-chain inputs are in `jump/`.
 
-Out of scope: the source code of the third-party contracts JUMP uses as released.
-That is Chainlink CCIP (`@chainlink/contracts-ccip` 2.0.0, including `CrossChainToken` and
-`BurnMintTokenPool`), OpenZeppelin `TimelockController` (5.3.0) and Safe v1.5.0.
+Out of scope:
+
+- The source code of the third-party contracts JUMP uses as released: Chainlink CCIP
+  (`@chainlink/contracts-ccip` 2.0.0, including `CrossChainToken` and `BurnMintTokenPool`),
+  OpenZeppelin `TimelockController` (5.3.0) and Safe v1.5.0.
+- The scripts in this repository. The review covers the state they produced, not the scripts.
 
 ### Addresses
 
