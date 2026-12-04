@@ -1,0 +1,196 @@
+---
+type: reference
+---
+
+# $JUMP: audit request
+
+This document asks for a review of the $JUMP token deployment: its contracts as deployed, their
+configuration on five chains, and the governance that controls them. It states the context, the
+intended final state, and the places where the current state deliberately differs from it.
+
+- Code: `lifinance/jump-token` at commit `78a041eeecb7084cbe026e1e35efcc9f37661adb`.
+- On-chain state: read on 2026-12-04.
+
+## 1. Context
+
+$JUMP is the token of Jumper. Its token generation event (TGE) is planned for early to mid January
+2027. The token launches on Ethereum, Base, BNB Chain, Arbitrum One and Robinhood Chain. HyperEVM is
+planned later (see [section 4](#4-current-exceptions)).
+
+### Token and supply
+
+- The token is Chainlink's `CrossChainToken` 2.0.0 (`@chainlink/contracts-ccip` 2.0.0), deployed
+  unmodified. JUMP has no Solidity of its own.
+- Total supply is 1,000,000,000 JUMP (18 decimals), minted once on Ethereum to the Treasury Safe.
+  On Ethereum `maxSupply` is 1,000,000,000 JUMP. On every other chain `maxSupply` is 0 (no cap) and
+  nothing was pre-minted.
+- Tokens move between chains over Chainlink CCIP as a Cross-Chain Token (CCT). Each chain has a
+  `BurnMintTokenPool` 2.0.0 that burns on the source chain and mints on the destination chain. The
+  pool is the only holder of the token's `MINTER_ROLE` and `BURNER_ROLE`.
+- While all supply sits on Ethereum, a transfer into Ethereum reverts with `MaxSupplyExceeded`. This
+  is expected and stops once supply has left Ethereum.
+- The token has the same address on every chain because it was the deployer's first transaction
+  (nonce 0) on each chain. The timelocks are deployed with CREATE2 and also share one address. The
+  pool shares one address on BNB Chain, Arbitrum and Robinhood Chain.
+
+### Governance
+
+Three Safe v1.5.0 multisigs, with the same addresses and the same three owners on every chain:
+
+| Safe | Address | Purpose |
+| --- | --- | --- |
+| Treasury | `0x58A63F2F641c7563624Fa3aFc1Bf5cC427AD0937` | Holds the supply on Ethereum. No role on any contract. |
+| Governance | `0xf9c14a3e10a5F31Ad21a64937c32a501C397247B` | Sole proposer, executor and canceller of the Gov timelock. |
+| Admin | `0x4a57B034319F80bc378d4B4D74c9E8E3bD2BCaa8` | Sole proposer, executor and canceller of the Admin timelock. Rate limit admin on every pool. |
+
+Two OpenZeppelin `TimelockController` instances, each administering itself:
+
+| Timelock | Address | Controls |
+| --- | --- | --- |
+| Gov timelock | `0xD472d7Fa39fD67Aff3fd41946fFcE0566D9457a4` | Token: `DEFAULT_ADMIN_ROLE`, `BURN_MINT_ADMIN_ROLE`, `owner()`, CCIP admin. TokenAdminRegistry: JUMP's administrator. |
+| Admin timelock | `0x4d8b261eB2dC1AB8A1b08488eA466CBA95A1dFeC` | Pool: `owner()` (lanes, remote pools, router, ownership). |
+
+The Admin Safe sets rate limits on the pools directly, without the Admin timelock. Every other
+privileged change goes Safe → timelock → contract.
+
+The deployer EOA `0x8E074360EBe367558EB5363eabE601eB396Ac450` deployed the tokens and pools,
+handed every role over, and holds nothing.
+
+## 2. Scope
+
+In scope:
+
+- The deployed token, pools, timelocks and their configuration on the five chains in the table below,
+  including the JUMP entries in Chainlink's TokenAdminRegistry and the three Safes' owners, thresholds,
+  modules and guards.
+- The scripts in this repository that deployed the contracts and built the Safe batches. The
+  remaining changes in [section 4](#4-current-exceptions) will use the same scripts:
+  `script/deploy/DeployToken.s.sol`, `script/deploy/DeployBurnMintTokenPool.s.sol`,
+  `script/governance/` and `jump/add-remote-chain.sh`. The per-chain inputs are in `jump/`.
+
+Out of scope: the source code of the third-party contracts JUMP uses as released.
+That is Chainlink CCIP (`@chainlink/contracts-ccip` 2.0.0, including `CrossChainToken` and
+`BurnMintTokenPool`), OpenZeppelin `TimelockController` (5.3.0) and Safe v1.5.0.
+
+### Addresses
+
+| Chain | Chain ID | CCIP selector | Token | Pool | TokenAdminRegistry |
+| --- | --- | --- | --- | --- | --- |
+| Ethereum | 1 | `5009297550715157269` | `0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0` | `0x4D60Ee0117963e58A8184431d4cD0d50Bcb28f90` | `0xb22764f98dD05c789929716D677382Df22C05Cb6` |
+| Base | 8453 | `15971525489660198786` | `0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0` | `0xeeAea0abE934E6f660A5a0B91B4cd9e509842f12` | `0x6f6C373d09C07425BaAE72317863d7F6bb731e37` |
+| BNB Chain | 56 | `11344663589394136015` | `0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0` | `0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972` | `0x736Fd8660c443547a85e4Eaf70A49C1b7Bb008fc` |
+| Arbitrum One | 42161 | `4949039107694359620` | `0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0` | `0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972` | `0x39AE1032cF4B334a1Ed41cdD0833bdD7c7E7751E` |
+| Robinhood Chain | 4663 | `6180753054346818345` | `0xb856D5E8404b3709F72F0D58AB0D9A9292c565A0` | `0x6B65b23A7AD61F03DFE8286F7F9DDBbb42C78972` | `0x1912C3cFafE8A76A32a92861d815aC2837F237Ca` |
+
+The Safes and timelocks are at the addresses in [Governance](#governance) on every chain.
+
+## 3. Intended final state
+
+This is the state the deployment should be in at TGE, on every chain unless a row says otherwise.
+
+### Token
+
+| Property | Intended value |
+| --- | --- |
+| `DEFAULT_ADMIN_ROLE`, `defaultAdmin()` | Gov timelock, sole holder |
+| `defaultAdminDelay()` | 0 |
+| `BURN_MINT_ADMIN_ROLE` | Gov timelock, sole holder |
+| `MINTER_ROLE`, `BURNER_ROLE` | That chain's pool, sole holder |
+| `owner()`, `getCCIPAdmin()` | Gov timelock |
+| `maxSupply()` | 1,000,000,000 JUMP on Ethereum, 0 elsewhere |
+| Total supply across all chains | 1,000,000,000 JUMP |
+
+### TokenAdminRegistry (JUMP entry)
+
+| Property | Intended value |
+| --- | --- |
+| Administrator | Gov timelock |
+| Pending administrator | none |
+| Pool | That chain's pool |
+
+### Pool
+
+| Property | Intended value |
+| --- | --- |
+| `owner()` | Admin timelock |
+| Rate limit admin | Admin Safe |
+| Fee admin | none (`address(0)`) |
+| Router | The CCIP Router for that chain |
+| Supported chains | The four other chains |
+| Remote token and remote pool per lane | The JUMP token and that chain's pool |
+
+### Lanes
+
+Every pool has a lane to each of the four other chains: 20 directed lanes in total. Every lane has
+the same standard limits:
+
+| Bucket | Capacity | Refill rate |
+| --- | --- | --- |
+| Outbound | 2,000,000 JUMP | 55.56 JUMP/s (2,000,000 per 10 hours) |
+| Inbound | 2,200,000 JUMP | 61.11 JUMP/s |
+
+The inbound bucket is 10% larger than the remote outbound bucket, so a transfer that passes the
+source never fails at the destination for lack of capacity.
+
+### Timelocks
+
+| Property | Intended value |
+| --- | --- |
+| `PROPOSER_ROLE`, `EXECUTOR_ROLE`, `CANCELLER_ROLE` | That timelock's Safe, sole holder |
+| `DEFAULT_ADMIN_ROLE` | The timelock itself, sole holder |
+| `getMinDelay()` | Non-zero, set by Jumper before TGE |
+
+### Safes
+
+| Property | Intended value |
+| --- | --- |
+| Owners and thresholds | Final list set by Jumper before TGE; identical on every chain |
+| Modules, guard | none |
+
+### Deployer EOA
+
+No role, ownership or pending transfer on any contract.
+
+## 4. Current exceptions
+
+The current state matches [section 3](#3-intended-final-state) except for the items below. Each one
+is deliberate and closed by the ticket named.
+
+| Current state | Why | Closed by | After |
+| --- | --- | --- | --- |
+| Both timelocks have `getMinDelay()` 0 on every chain. | Lets the setup run in one Safe transaction per change while chains are still being added. | [EXSC-1280](https://linear.app/lifi-linear/issue/EXSC-1280) | Delays set by Jumper, on every chain. |
+| Safe owners and thresholds are interim: the same three owners everywhere; Treasury Safe 2 of 3 on Ethereum and Base, 3 of 3 on BNB Chain, Arbitrum and Robinhood Chain; Governance and Admin Safes 2 of 3. | Jumper sets the final signers one week before TGE. | [EXSC-1407](https://linear.app/lifi-linear/issue/EXSC-1407) | Final owners and thresholds, identical on every chain. |
+| The Ethereum → Arbitrum lane allows 220,000,000 JUMP: the Ethereum pool's outbound bucket for Arbitrum and the Arbitrum pool's inbound bucket for Ethereum both have a capacity of 220,000,000 JUMP. Refill rates are standard. | Moves 200,000,000 JUMP from the Treasury Safe on Ethereum to Arbitrum in one CCIP message. The transfer has not happened yet. | [EXSC-1406](https://linear.app/lifi-linear/issue/EXSC-1406) | Both buckets back to the standard limits. |
+| HyperEVM is not deployed. | Waits for Jumper's HyperCore spot ticker. | [EXSC-1408](https://linear.app/lifi-linear/issue/EXSC-1408) | Same setup as the other chains, with lanes to all of them, plus the HyperEVM token linked to the HyperCore spot asset. |
+
+## 5. Records
+
+- Script-sent transactions: `broadcast/` at the commit above, one directory per script and chain ID.
+  The timelock deployments on Ethereum, Base and BNB Chain are not in `broadcast/`.
+- Per-chain addresses and lane configuration: `project/<chain>.json`.
+- Deploy and Safe execution records, with transaction hashes, in the pull request descriptions:
+
+  | Pull request | Covers |
+  | --- | --- |
+  | [#3](https://github.com/lifinance/jump-token/pull/3) | Ethereum token deploy and role offer |
+  | [#4](https://github.com/lifinance/jump-token/pull/4) | Base token deploy |
+  | [#6](https://github.com/lifinance/jump-token/pull/6) | BNB Chain token deploy and handover to the Gov timelock. Two BNB Chain transaction hashes in its description are swapped. |
+  | [#9](https://github.com/lifinance/jump-token/pull/9) | Ethereum, Base and BNB Chain pools and lanes |
+  | [#14](https://github.com/lifinance/jump-token/pull/14) | Arbitrum deploy, activation, and Arbitrum lanes on the other chains |
+  | [#15](https://github.com/lifinance/jump-token/pull/15) | Robinhood Chain deploy, activation, and Robinhood Chain lanes on the other chains |
+
+- The raise of the Ethereum pool's outbound bucket for Arbitrum to 220,000,000 JUMP was executed by
+  the Admin Safe on Ethereum at Safe nonce 3 (safeTxHash
+  `0x4f348b9cb4435edf77e5d8c06e64c143efdcbf68c74df1d7d847cf4a796eee54`).
+- Explorers: [Etherscan](https://etherscan.io), [Basescan](https://basescan.org),
+  [BscScan](https://bscscan.com), [Arbiscan](https://arbiscan.io),
+  [Robinhood Chain explorer](https://robin.etherscan.io). On Arbitrum and Robinhood Chain the Admin
+  timelock shows as a "similar match" of the Gov timelock (same runtime code).
+
+## 6. Engagement
+
+- Pass 1: now, against [section 3](#3-intended-final-state) with the exceptions in
+  [section 4](#4-current-exceptions).
+- Pass 2: after [EXSC-1280](https://linear.app/lifi-linear/issue/EXSC-1280) and
+  [EXSC-1407](https://linear.app/lifi-linear/issue/EXSC-1407) are done, against the final timelock
+  delays and Safe signers. This document will be updated with those values first.
