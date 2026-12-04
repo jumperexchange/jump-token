@@ -224,7 +224,3 @@ is deliberate and closed by the ticket named.
 - The raise of the Ethereum pool's outbound bucket for Arbitrum to 220,000,000 JUMP was executed by
   the Admin Safe on Ethereum at Safe nonce 3 (safeTxHash
   `0x4f348b9cb4435edf77e5d8c06e64c143efdcbf68c74df1d7d847cf4a796eee54`).
-- Explorers: [Etherscan](https://etherscan.io), [Basescan](https://basescan.org),
-  [BscScan](https://bscscan.com), [Arbiscan](https://arbiscan.io),
-  [Robinhood Chain explorer](https://robin.etherscan.io). On Arbitrum and Robinhood Chain the Admin
-  timelock shows as a "similar match" of the Gov timelock (same runtime code).
