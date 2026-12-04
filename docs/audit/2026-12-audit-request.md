@@ -56,18 +56,63 @@ handed every role over, and holds nothing.
 
 ## 2. Scope
 
-In scope:
+This is a review of deployed configuration. JUMP has no code of its own to review.
 
-- The deployed token, pools, timelocks and their configuration on the five chains in the table below,
-  including the JUMP entries in Chainlink's TokenAdminRegistry and the three Safes' owners, thresholds,
-  modules and guards.
+### Objective
 
-Out of scope:
+1. Confirm that the on-chain state matches [section 3](#3-intended-final-state), apart from the
+   items in [section 4](#4-current-exceptions).
+2. Find any way to mint, burn, move, lock or block JUMP, or to change any in-scope configuration,
+   other than through the governance described in [Governance](#governance).
 
-- The source code of the third-party contracts JUMP uses as released: Chainlink CCIP
+### In-scope contracts
+
+On each of the five chains (35 contracts and 5 registry entries in total):
+
+| Contract | Count per chain |
+| --- | --- |
+| JUMP token | 1 |
+| JUMP `BurnMintTokenPool` | 1 |
+| Gov timelock, Admin timelock | 2 |
+| Treasury, Governance and Admin Safes | 3 |
+| JUMP's entry in Chainlink's TokenAdminRegistry (the entry, not the registry contract) | 1 |
+
+The addresses are in the [Addresses](#addresses) table below and in [Governance](#governance).
+
+### In-scope areas
+
+| Area | Covers |
+| --- | --- |
+| Access control | Every role, owner, admin and pending transfer on the token, pool, timelocks, Safes and registry entry. Who holds each one, and that nobody else does. |
+| Supply | Every mint and burn path, `maxSupply` on each chain, and total supply across chains. |
+| Cross-chain configuration | Each pool's router, supported chains, and remote token and remote pools for all 20 directed lanes. |
+| Rate limits | Outbound and inbound buckets on both ends of every lane. |
+| Governance | Timelock roles and delays. Safe owners, thresholds, modules and guards. |
+| Consistency | The same configuration on every chain, apart from per-chain values (router, registry, pool address, `maxSupply`). |
+
+### Known exceptions
+
+The items in [section 4](#4-current-exceptions) are known. Report them only where the on-chain state
+differs from how section 4 describes them, or where they create a risk section 4 does not state.
+
+### Out of scope
+
+- The source code of the third-party contracts as released: Chainlink CCIP
   (`@chainlink/contracts-ccip` 2.0.0, including `CrossChainToken` and `BurnMintTokenPool`),
-  OpenZeppelin `TimelockController` (5.3.0) and Safe v1.5.0.
-- The scripts in this repository. The review covers the state they produced, not the scripts.
+  OpenZeppelin `TimelockController` 5.3.0 and Safe v1.5.0.
+- Chainlink's CCIP infrastructure: routers, on-ramps, off-ramps, the TokenAdminRegistry contract
+  itself, the risk management network and the oracle network.
+- The scripts and tooling in this repository. The review covers the state they produced.
+- Off-chain security: signer keys, signing devices, wallet software and RPC providers.
+- Token economics and distribution.
+- Chains not listed in the [Addresses](#addresses) table.
+
+### Passes
+
+| Pass | When | Covers |
+| --- | --- | --- |
+| 1 | Now | Everything above, against section 3 with the exceptions in section 4. |
+| 2 | After [EXSC-1280](https://linear.app/lifi-linear/issue/EXSC-1280) and [EXSC-1407](https://linear.app/lifi-linear/issue/EXSC-1407) are done | The final timelock delays and Safe signers, and any other change since pass 1. This document is updated with the final values first. |
 
 ### Addresses
 
@@ -183,11 +228,3 @@ is deliberate and closed by the ticket named.
   [BscScan](https://bscscan.com), [Arbiscan](https://arbiscan.io),
   [Robinhood Chain explorer](https://robin.etherscan.io). On Arbitrum and Robinhood Chain the Admin
   timelock shows as a "similar match" of the Gov timelock (same runtime code).
-
-## 6. Engagement
-
-- Pass 1: now, against [section 3](#3-intended-final-state) with the exceptions in
-  [section 4](#4-current-exceptions).
-- Pass 2: after [EXSC-1280](https://linear.app/lifi-linear/issue/EXSC-1280) and
-  [EXSC-1407](https://linear.app/lifi-linear/issue/EXSC-1407) are done, against the final timelock
-  delays and Safe signers. This document will be updated with those values first.
