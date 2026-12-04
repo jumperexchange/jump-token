@@ -27,9 +27,9 @@ $JUMP is deployed on Ethereum, Base, BNB Chain, Arbitrum One and Robinhood Chain
   pool is the only holder of the token's `MINTER_ROLE` and `BURNER_ROLE`.
 - While all supply sits on Ethereum, a transfer into Ethereum reverts with `MaxSupplyExceeded`. This
   is expected and stops once supply has left Ethereum.
-- The token has the same address on every chain because it was the deployer's first transaction
-  (nonce 0) on each chain. The timelocks are deployed with CREATE2 and also share one address. The
-  pool shares one address on BNB Chain, Arbitrum and Robinhood Chain.
+- The token has the same address on every chain because it was the token deployer's first
+  transaction (nonce 0) on each chain. The timelocks are deployed with CREATE2 and also share one
+  address. The pool shares one address on BNB Chain, Arbitrum and Robinhood Chain.
 
 ### Governance
 
@@ -51,8 +51,12 @@ Two OpenZeppelin `TimelockController` instances, each administering itself:
 The Admin Safe sets rate limits on the pools directly, without the Admin timelock. Every other
 privileged change goes Safe → timelock → contract.
 
-The deployer EOA `0x8E074360EBe367558EB5363eabE601eB396Ac450` deployed the tokens and pools,
-handed every role over, and holds nothing.
+Two deployer EOAs set the deployment up. Neither is meant to hold anything now:
+
+| Deployer EOA | Address | Did |
+| --- | --- | --- |
+| Token deployer | `0x8E074360EBe367558EB5363eabE601eB396Ac450` | Deployed the tokens and pools, configured the lanes, and handed every role over. |
+| Timelock deployer | `0xcf1A07FEd1b622B1d9B80D86DE06D8c43E4fBDdB` | Deployed the timelocks through the CREATE2 deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`. |
 
 ## 2. Scope
 
@@ -64,9 +68,10 @@ This is a review of deployed configuration. JUMP has no code of its own to revie
    items in [section 4](#4-current-exceptions).
 2. Find any way to mint, burn, move, lock or block JUMP, or to change any in-scope configuration,
    other than through the governance described in [Governance](#governance).
-3. Confirm that the deployer EOA `0x8E074360EBe367558EB5363eabE601eB396Ac450` holds no power on any
-   chain: no role, ownership, admin right, pending transfer, Safe ownership or token balance that
-   gives it control over JUMP or its configuration.
+3. Confirm that no address that deployed or configured any in-scope contract holds any power on any
+   chain, including both deployer EOAs in [Governance](#governance) and whoever deployed the Safes:
+   no role, ownership, admin right, pending transfer, Safe ownership or token balance that gives it
+   control over JUMP or its configuration.
 
 ### In-scope contracts
 
@@ -193,9 +198,10 @@ source never fails at the destination for lack of capacity.
 | Owners and thresholds | Final list set before pass 2; identical on every chain |
 | Modules, guard | none |
 
-### Deployer EOA
+### Deployers
 
-No role, ownership or pending transfer on any contract.
+Both deployer EOAs, and any other address that deployed or configured an in-scope contract: no
+role, ownership, admin right, pending transfer or Safe ownership on any chain.
 
 ## 4. Current exceptions
 
