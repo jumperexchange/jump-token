@@ -13,9 +13,7 @@ intended final state, and the places where the current state deliberately differ
 
 ## 1. Context
 
-$JUMP is the token of Jumper. Its token generation event (TGE) is planned for early to mid January
-2027. The token launches on Ethereum, Base, BNB Chain, Arbitrum One and Robinhood Chain. HyperEVM is
-planned later (see [section 4](#4-current-exceptions)).
+$JUMP is deployed on Ethereum, Base, BNB Chain, Arbitrum One and Robinhood Chain.
 
 ### Token and supply
 
@@ -86,7 +84,8 @@ The Safes and timelocks are at the addresses in [Governance](#governance) on eve
 
 ## 3. Intended final state
 
-This is the state the deployment should be in at TGE, on every chain unless a row says otherwise.
+This is the state the deployment should be in once the exceptions in [section 4](#4-current-exceptions)
+are closed, on every chain unless a row says otherwise.
 
 ### Token
 
@@ -138,13 +137,13 @@ source never fails at the destination for lack of capacity.
 | --- | --- |
 | `PROPOSER_ROLE`, `EXECUTOR_ROLE`, `CANCELLER_ROLE` | That timelock's Safe, sole holder |
 | `DEFAULT_ADMIN_ROLE` | The timelock itself, sole holder |
-| `getMinDelay()` | Non-zero, set by Jumper before TGE |
+| `getMinDelay()` | Non-zero; final values set before pass 2 |
 
 ### Safes
 
 | Property | Intended value |
 | --- | --- |
-| Owners and thresholds | Final list set by Jumper before TGE; identical on every chain |
+| Owners and thresholds | Final list set before pass 2; identical on every chain |
 | Modules, guard | none |
 
 ### Deployer EOA
@@ -158,10 +157,9 @@ is deliberate and closed by the ticket named.
 
 | Current state | Why | Closed by | After |
 | --- | --- | --- | --- |
-| Both timelocks have `getMinDelay()` 0 on every chain. | Lets the setup run in one Safe transaction per change while chains are still being added. | [EXSC-1280](https://linear.app/lifi-linear/issue/EXSC-1280) | Delays set by Jumper, on every chain. |
-| Safe owners and thresholds are interim: the same three owners everywhere; Treasury Safe 2 of 3 on Ethereum and Base, 3 of 3 on BNB Chain, Arbitrum and Robinhood Chain; Governance and Admin Safes 2 of 3. | Jumper sets the final signers one week before TGE. | [EXSC-1407](https://linear.app/lifi-linear/issue/EXSC-1407) | Final owners and thresholds, identical on every chain. |
-| The Ethereum → Arbitrum lane allows 220,000,000 JUMP: the Ethereum pool's outbound bucket for Arbitrum and the Arbitrum pool's inbound bucket for Ethereum both have a capacity of 220,000,000 JUMP. Refill rates are standard. | Moves 200,000,000 JUMP from the Treasury Safe on Ethereum to Arbitrum in one CCIP message. The transfer has not happened yet. | [EXSC-1406](https://linear.app/lifi-linear/issue/EXSC-1406) | Both buckets back to the standard limits. |
-| HyperEVM is not deployed. | Waits for Jumper's HyperCore spot ticker. | [EXSC-1408](https://linear.app/lifi-linear/issue/EXSC-1408) | Same setup as the other chains, with lanes to all of them, plus the HyperEVM token linked to the HyperCore spot asset. |
+| Both timelocks have `getMinDelay()` 0 on every chain. | Lets the setup run in one Safe transaction per change while chains are still being added. | [EXSC-1280](https://linear.app/lifi-linear/issue/EXSC-1280) | Final delays, on every chain. |
+| Safe owners and thresholds are interim: the same three owners everywhere; Treasury Safe 2 of 3 on Ethereum and Base, 3 of 3 on BNB Chain, Arbitrum and Robinhood Chain; Governance and Admin Safes 2 of 3. | The final signers are not set yet. | [EXSC-1407](https://linear.app/lifi-linear/issue/EXSC-1407) | Final owners and thresholds, identical on every chain. |
+| The Ethereum → Arbitrum lane allows 220,000,000 JUMP: the Ethereum pool's outbound bucket for Arbitrum and the Arbitrum pool's inbound bucket for Ethereum both have a capacity of 220,000,000 JUMP. Refill rates are standard. | Temporary, for a one-off supply move from the Treasury Safe on Ethereum to Arbitrum in one CCIP message. | [EXSC-1406](https://linear.app/lifi-linear/issue/EXSC-1406) | Both buckets back to the standard limits. |
 
 ## 5. Records
 
