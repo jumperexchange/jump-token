@@ -223,10 +223,10 @@ contract MigrateTokenAdmin is SafeTimelockScript {
             _execOnFork(ISafe(p.treasury), _beginCalls(p));
         }
         (, uint48 schedule) = p.token.pendingDefaultAdmin();
-        // forge-lint: disable-next-line(block-timestamp)
-        if (schedule >= block.timestamp) {
+        uint256 nowTs = vm.getBlockTimestamp();
+        if (schedule >= nowTs) {
             vm.roll(block.number + 1);
-            vm.warp(block.timestamp + 12);
+            vm.warp(nowTs + 12);
         }
     }
 
